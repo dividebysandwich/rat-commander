@@ -86,7 +86,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
         tab: SettingsTab::Programs,
         title: "Programs",
-        groups: &[("Editor and viewer", 4, 1), ("Command line", 3, 1)],
+        groups: &[("Editor and viewer", 4, 1), ("Command line", 4, 1)],
     },
     SettingsPage {
         tab: SettingsTab::Confirmations,
@@ -215,6 +215,11 @@ const SETTINGS_HELP: &[(&str, &str)] = &[
         "Command prompt",
         "Show the shell command line below the panels. Without it, typing a letter starts a \
          quick search in the active panel. Ctrl-F5 switches it too.",
+    ),
+    (
+        "Lynx-like arrow navigation",
+        "While the command line is empty, ← goes up to the parent directory and → enters the \
+         directory or archive under the cursor.",
     ),
     (
         "Shell (blank = auto-detect)",
@@ -717,6 +722,7 @@ impl FormDialog {
             Field::check("Use internal editor", cfg.use_internal_editor),
             // --- Command line ---
             Field::check("Command prompt", cfg.command_prompt),
+            Field::check("Lynx-like arrow navigation", cfg.lynx_navigation),
             Field::text("Shell (blank = auto-detect)", cfg.shell.clone()),
             Field::text("Command history size (0 = off)", cfg.command_history_max.to_string()),
             // === Confirmations ===
@@ -1153,6 +1159,7 @@ impl FormDialog {
             auto_refresh: on("Auto-refresh panels"),
             space3d_activity: on("3D view: show filesystem activity"),
             details_activity: on("Details view: git activity"),
+            lynx_navigation: on("Lynx-like arrow navigation"),
             editor: text("External editor").trim().to_string(),
             viewer: text("External viewer").trim().to_string(),
             use_internal_viewer: on("Use internal viewer"),

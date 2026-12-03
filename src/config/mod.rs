@@ -409,6 +409,12 @@ pub struct Config {
     /// enormous directories, where the re-listing costs more than it saves.
     /// (Missing from an old config → the struct default, `true`.)
     pub auto_refresh: bool,
+    /// Lynx-like motion (Midnight Commander's name for it): with the command
+    /// line empty, Left goes up to the parent directory and Right enters the
+    /// directory or archive under the cursor. (Missing from an old config →
+    /// off, the arrows' usual behaviour.)
+    #[serde(default)]
+    pub lynx_navigation: bool,
     /// End a partly-written row with an erase-to-end-of-line instead of padding
     /// it with spaces, so the terminal's own mouse selection copies each line
     /// without the trailing whitespace — the way Midnight Commander's does (see
@@ -538,6 +544,7 @@ impl Default for Config {
             command_prompt: true,
             nerd_font: false,
             auto_refresh: true,
+            lynx_navigation: false,
             strip_trailing_spaces: true,
             brief_columns: 2,
             command_history_max: 100,

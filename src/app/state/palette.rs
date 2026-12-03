@@ -138,6 +138,11 @@ impl AppState {
                 self.config.details_activity,
             ),
             toggle(
+                "Lynx-like arrow navigation",
+                BoolSetting::LynxNavigation,
+                self.config.lynx_navigation,
+            ),
+            toggle(
                 "Strip trailing spaces on copy",
                 BoolSetting::StripTrailingSpaces,
                 self.config.strip_trailing_spaces,
@@ -373,6 +378,9 @@ impl AppState {
             }
             BoolSetting::InternalEditor => {
                 self.config.use_internal_editor = !self.config.use_internal_editor
+            }
+            BoolSetting::LynxNavigation => {
+                self.config.lynx_navigation = !self.config.lynx_navigation
             }
             BoolSetting::AutoRefresh => {
                 self.config.auto_refresh = !self.config.auto_refresh;

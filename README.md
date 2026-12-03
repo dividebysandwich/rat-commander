@@ -354,6 +354,7 @@ also has a Midnight-Commander-style alias: press **Esc** then a digit — `Esc 1
 | `Ctrl-P` | Command palette (fuzzy-search every action, setting, bookmark, connection) |
 | `Ctrl-\` | Directory hotlist (bookmarks): jump / add / remove |
 | `Alt-←` / `Alt-→` (or `Alt-y` / `Alt-u`) | Go back / forward through the panel's visited directories |
+| `←` / `→` | With **Lynx-like arrow navigation** on (Settings → Programs) and the command line empty: go up to the parent directory / enter the directory or archive under the cursor |
 | `Alt-H` | Directory history: pick any visited directory from a list |
 | `Alt-I` | Point the other panel at this panel's directory |
 | `Alt-O` | Show the cursor's directory on the other panel, and step down one entry |

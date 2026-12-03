@@ -57,6 +57,8 @@ pub enum BoolSetting {
     Space3dActivity,
     /// Draw the git activity calendar in the Details view.
     DetailsActivity,
+    /// Left/Right go up / into directories with the command line empty.
+    LynxNavigation,
     /// End each drawn row with an erase instead of padding it with spaces, so a
     /// terminal selection copies no trailing whitespace.
     StripTrailingSpaces,

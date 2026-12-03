@@ -567,6 +567,8 @@ impl AppState {
             //    column: one column height in entries, clamped to the ends so the
             //    first column's Left lands on the top-left and the last column's
             //    Right lands on the very bottom) --
+            KeyCode::Left if self.lynx_motion() => self.lynx_up().await,
+            KeyCode::Right if self.lynx_motion() => self.lynx_down().await,
             KeyCode::Left => {
                 let empty = self.cmd.is_empty();
                 let p = &mut self.panels[self.active];
@@ -868,18 +870,73 @@ impl AppState {
             }
             return self.open_or_execute_under_cursor().await;
         };
+        self.navigate_active(newcwd, focus).await;
+        Flow::Continue
+    }
+
+    /// Move the active panel to `newcwd`, focusing `focus` there — the
+    /// navigation half of Enter, shared by the lynx-like arrows.
+    pub(in crate::app::state) async fn navigate_active(
+        &mut self,
+        newcwd: VfsPath,
+        focus: Option<String>,
+    ) {
         // Re-resolve the backend: navigation may cross backends (local↔archive).
         let backend = match self.registry.resolve(&newcwd) {
             Ok(b) => b,
             Err(e) => {
                 self.show_error(format!("Cannot open location: {e}"));
-                return Flow::Continue;
+                return;
             }
         };
         // Atomic move: if the target can't be listed (e.g. permission denied),
         // the panel stays where it is rather than getting stuck in it.
         self.active_panel().try_enter(newcwd, backend, focus.as_deref()).await;
-        Flow::Continue
+    }
+
+    /// Whether Left/Right move through the directory tree in the active panel
+    /// (the lynx-like motion setting): only with the command line empty, and
+    /// only in a single-column listing — the multi-column Brief view and the
+    /// Thumbnails grid keep the arrows for moving sideways, as Midnight
+    /// Commander does, and the other views have no listing to walk.
+    fn lynx_motion(&self) -> bool {
+        let p = &self.panels[self.active];
+        self.config.lynx_navigation
+            && self.cmd.is_empty()
+            && matches!(p.format, ViewFormat::Full | ViewFormat::Brief)
+            && !p.brief_grid()
+    }
+
+    /// Lynx-like Left: go up to the parent directory, as Enter on `..` does —
+    /// out of an archive's root or a find-file result list too.
+    async fn lynx_up(&mut self) {
+        if let Some((newcwd, focus)) = self.panels[self.active].parent_target() {
+            self.navigate_active(newcwd, focus).await;
+        }
+    }
+
+    /// Lynx-like Right: enter the directory under the cursor, or an archive
+    /// (or other file the panel browses as a directory). Unlike Enter it never
+    /// opens or runs a file, so it does nothing on one.
+    async fn lynx_down(&mut self) {
+        let p = &self.panels[self.active];
+        let Some(e) = p.current_entry() else { return };
+        let target = if !e.is_dir_like() && e.name != ".." {
+            if p.is_panelized() {
+                None
+            } else {
+                archive_target_under_cursor(p).or_else(|| native_target_under_cursor(p))
+            }
+        } else if let Some(paths) = p.result_paths.as_ref().filter(|_| e.name != "..") {
+            // In find-file results Enter shows a directory in its parent; the
+            // arrow goes into it.
+            paths.get(p.cursor).map(|path| (path.clone(), None))
+        } else {
+            p.target_dir_under_cursor()
+        };
+        if let Some((newcwd, focus)) = target {
+            self.navigate_active(newcwd, focus).await;
+        }
     }
 
     /// Switch panel `side` to `fmt`, building or dropping its directory tree as

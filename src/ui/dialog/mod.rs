@@ -465,6 +465,8 @@ pub struct SettingsValues {
     pub auto_refresh: bool,
     pub space3d_activity: bool,
     pub details_activity: bool,
+    /// Left/Right go up / into directories while the command line is empty.
+    pub lynx_navigation: bool,
     // -- Programs --
     pub editor: String,
     pub viewer: String,

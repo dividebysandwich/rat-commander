@@ -2524,8 +2524,8 @@ async fn lowering_the_history_size_in_settings_trims_the_history() {
     let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
     st.cmd.history = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
     st.open_settings_at(SettingsTab::Programs);
-    // The history size is the Programs tab's seventh and last field.
-    for _ in 0..6 {
+    // The history size is the Programs tab's eighth and last field.
+    for _ in 0..7 {
         st.handle_key(key(KeyCode::Tab)).await;
     }
     for _ in 0..3 {
@@ -7177,6 +7177,67 @@ async fn alt_dot_hides_and_shows_dotfiles_and_the_setting_persists() {
     st.handle_key(alt_dot).await;
     assert!(names(&st).contains(&".git".to_string()), "Alt-. again shows them");
     assert!(st.panels[0].selection.is_marked(".bashrc"), "the mark came back with the file");
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[tokio::test]
+async fn lynx_navigation_walks_directories_and_archives_with_left_and_right() {
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("rc_lynx_{}_{nanos}", std::process::id()));
+    std::fs::create_dir_all(root.join("sub/inner")).unwrap();
+    std::fs::write(root.join("sub/file.txt"), b"hi").unwrap();
+    std::fs::write(root.join("top.txt"), b"top").unwrap();
+    let zip = root.join("test.zip");
+    archive::create_archive(ArchiveFormat::Zip, &zip, &[root.join("top.txt")]).unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.panels[0].cwd = VfsPath::local(&root);
+    st.panels[0].backend = st.registry.local();
+    st.panels[0].reload().await.unwrap();
+    st.active = 0;
+    let key = |code| KeyEvent::new(code, KeyModifiers::NONE);
+    let focus = |st: &mut AppState, name: &str| {
+        let idx = st.panels[0].entries.iter().position(|e| e.name == name).unwrap();
+        st.panels[0].cursor = idx;
+    };
+
+    // Off by default: Right on a directory stays put.
+    focus(&mut st, "sub");
+    st.handle_key(key(KeyCode::Right)).await;
+    assert_eq!(st.panels[0].cwd.path, root, "the arrows only navigate when switched on");
+
+    st.config.lynx_navigation = true;
+    st.handle_key(key(KeyCode::Right)).await;
+    assert_eq!(st.panels[0].cwd.path, root.join("sub"), "Right enters the directory");
+    focus(&mut st, "file.txt");
+    st.handle_key(key(KeyCode::Right)).await;
+    assert_eq!(st.panels[0].cwd.path, root.join("sub"), "Right on a file does nothing");
+    st.handle_key(key(KeyCode::Left)).await;
+    assert_eq!(st.panels[0].cwd.path, root, "Left goes up");
+    assert_eq!(st.panels[0].current_entry().unwrap().name, "sub", "…focusing where it came from");
+
+    // Archives are walked like directories, in and back out of their root.
+    focus(&mut st, "test.zip");
+    st.handle_key(key(KeyCode::Right)).await;
+    assert!(st.panels[0].cwd.is_archive(), "Right enters the archive");
+    st.handle_key(key(KeyCode::Left)).await;
+    assert!(!st.panels[0].cwd.is_archive() && st.panels[0].cwd.path == root);
+    assert_eq!(st.panels[0].current_entry().unwrap().name, "test.zip");
+
+    // With text on the command line the arrows edit it instead.
+    st.cmd.insert('x');
+    st.handle_key(key(KeyCode::Left)).await;
+    assert_eq!(st.panels[0].cwd.path, root, "Left moves the caret, not the panel");
+    st.cmd.clear();
+
+    // The multi-column Brief view keeps Left/Right for moving between columns.
+    st.panels[0].format = ViewFormat::Brief;
+    st.panels[0].cols = 2;
+    st.handle_key(key(KeyCode::Left)).await;
+    assert_eq!(st.panels[0].cwd.path, root, "a Brief grid moves sideways instead");
 
     std::fs::remove_dir_all(&root).ok();
 }

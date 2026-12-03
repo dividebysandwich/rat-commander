@@ -399,6 +399,7 @@ impl AppState {
                 cfg.auto_refresh = v.auto_refresh;
                 cfg.space3d_activity = v.space3d_activity;
                 cfg.details_activity = v.details_activity;
+                cfg.lynx_navigation = v.lynx_navigation;
                 // Programs. The shell is process-wide state, so it is only
                 // touched when it actually changed.
                 cfg.editor = v.editor;

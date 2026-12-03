@@ -1886,6 +1886,7 @@ fn the_settings_form_round_trips_every_value() {
         auto_refresh: !d.auto_refresh,
         space3d_activity: !d.space3d_activity,
         details_activity: !d.details_activity,
+        lynx_navigation: !d.lynx_navigation,
         editor: "vim".into(),
         viewer: "less".into(),
         use_internal_viewer: !d.use_internal_viewer,
@@ -1923,6 +1924,7 @@ fn the_settings_form_round_trips_every_value() {
             assert_eq!(v.auto_refresh, cfg.auto_refresh);
             assert_eq!(v.space3d_activity, cfg.space3d_activity);
             assert_eq!(v.details_activity, cfg.details_activity);
+            assert_eq!(v.lynx_navigation, cfg.lynx_navigation);
             assert_eq!((v.editor.as_str(), v.viewer.as_str()), ("vim", "less"));
             assert_eq!(v.use_internal_viewer, cfg.use_internal_viewer);
             assert_eq!(v.use_internal_editor, cfg.use_internal_editor);
@@ -1955,7 +1957,7 @@ fn the_settings_history_size_is_read_leniently() {
     let submit_with = |typed: &str| {
         let mut d = FormDialog::settings(&cfg, true).on_tab(SettingsTab::Programs);
         // Tab from External editor down to the history size, the page's last field.
-        for _ in 0..6 {
+        for _ in 0..7 {
             d.handle_key(key(KeyCode::Tab));
         }
         for _ in 0..8 {
