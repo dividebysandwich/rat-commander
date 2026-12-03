@@ -26,7 +26,7 @@ jobs:
           # (`libasound2t64`), which a 32-bit-time_t Rust binary would pass
           # undersized timestamp structs to, so a 32-bit package with playback
           # could be neither safely run nor installed there. Its `.deb` is the
-          # `noaudio` variant, without the ALSA dependency.
+          # `noaudio` variant, which does not recommend the ALSA library.
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, kind: linux, deb: true, cross: false }
           - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, kind: linux, deb: true, cross: true, features: "--no-default-features --features audio" }   # Raspberry Pi 64-bit
           - { os: ubuntu-latest, target: armv7-unknown-linux-gnueabihf, kind: linux, deb: true, cross: true, features: "--no-default-features", deb_variant: "--variant=noaudio" } # Raspberry Pi 32-bit
@@ -67,24 +67,14 @@ jobs:
           tool: cargo-deb
 
       # ---- Build ----
-      # Audio playback links ALSA on Linux. The native Linux job needs its
-      # headers; the cross images get the target's from Cross.toml.
-      - name: Install ALSA headers
-        if: matrix.kind == 'linux' && !matrix.cross
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-
       # RAR support pulls in the C++ `unrar` library, whose vendored source does
       # not compile with the older C++ toolchain in the arm cross images, so the
       # default features are switched off for the cross targets (SQLite goes
       # with RAR: it needs a C toolchain too), and audio playback is switched
-      # back on where the matrix says so. pkg-config refuses to look for a
-      # foreign target's ALSA unless told that is intended, and where that
-      # target's .pc files are; Cross.toml installs them and passes these in.
+      # back on where the matrix says so. (ALSA needs no headers: playback opens
+      # the library at run time — see vendor/alsa-sys.)
       - name: Build (cross)
         if: matrix.cross
-        env:
-          PKG_CONFIG_ALLOW_CROSS: "1"
-          PKG_CONFIG_PATH_aarch64_unknown_linux_gnu: /usr/lib/aarch64-linux-gnu/pkgconfig
         run: cross build --locked --release ${{ matrix.features }} --target ${{ matrix.target }}
 
       - name: Build (cargo)

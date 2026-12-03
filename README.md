@@ -469,10 +469,11 @@ Grab a release from the **Releases** page:
 Requires a recent stable Rust toolchain (edition 2024, **Rust ≥ 1.89**), plus a
 C/C++ compiler for the bundled `unrar` and SQLite libraries — add
 `--no-default-features` to build without RAR and SQLite-browsing support if
-you'd rather not have one. On Linux, audio playback links the system ALSA
-library, so install its headers first (`sudo apt install libasound2-dev` on
-Debian/Ubuntu, `alsa-lib` on Arch); `--no-default-features` leaves playback out
-too (the audio view still draws files), and `--features audio` adds it back.
+you'd rather not have one. Audio playback needs no ALSA headers to build: on
+Linux the ALSA library is loaded when something is first played, so `rc` also
+runs where it is not installed (a server or VPS), with only playback missing.
+`--no-default-features` leaves playback out too (the audio view still draws
+files), and `--features audio` adds it back.
 
 The quickest route is to build straight from the repository:
 
@@ -529,11 +530,8 @@ cargo build --release --target x86_64-unknown-linux-gnu
 cargo deb --no-build --target x86_64-unknown-linux-gnu
 
 # Raspberry Pi (cross-compiled) – needs Docker + `cross`
-# (--no-default-features drops RAR, whose C++ lib won't cross-compile here;
-# Cross.toml installs the target's ALSA headers for the `audio` feature)
+# (--no-default-features drops RAR, whose C++ lib won't cross-compile here)
 cargo install cross
-PKG_CONFIG_ALLOW_CROSS=1 \
-PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=/usr/lib/aarch64-linux-gnu/pkgconfig \
 cross build --release --no-default-features --features audio --target aarch64-unknown-linux-gnu
 cargo deb --no-build --no-strip --target aarch64-unknown-linux-gnu
 
@@ -552,10 +550,11 @@ C/C++ sources, so a C/C++ toolchain is required (provided automatically by
 `cross` for the Raspberry Pi targets). RAR support is an optional build feature
 (`rar`, on by default), omitted from the Raspberry Pi (arm) packages because the
 C++ `unrar` library doesn't build with those cross toolchains. Audio playback
-(`audio`, on by default) links ALSA on Linux — the `.deb` depends on `libasound2`
-— and is kept in the 64-bit Raspberry Pi package. The 32-bit (`armhf`) package
-leaves it out and is built with `cargo deb --variant=noaudio`, which drops the
-ALSA dependency: Debian 13 and the Raspberry Pi OS built on it moved 32-bit ALSA
+(`audio`, on by default) plays through ALSA on Linux, opening `libasound.so.2`
+at run time rather than linking it (see `vendor/alsa-sys`) — the `.deb` only
+recommends `libasound2` — and is kept in the 64-bit Raspberry Pi package. The
+32-bit (`armhf`) package leaves it out and is built with
+`cargo deb --variant=noaudio`, which drops that recommendation: Debian 13 and the Raspberry Pi OS built on it moved 32-bit ALSA
 to a 64-bit `time_t`, which a 32-bit Rust binary cannot safely call. It still
 draws audio files; it just cannot play them.
 

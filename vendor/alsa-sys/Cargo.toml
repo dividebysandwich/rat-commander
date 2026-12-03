@@ -1,0 +1,18 @@
+# A drop-in replacement for alsa-sys 0.4.0 (patched in from the top-level
+# Cargo.toml) that loads libasound with dlopen when it is first used, instead
+# of linking it. The program then starts, and does everything but play audio,
+# on a machine without the ALSA library (a server, a VPS, a container), and
+# building needs neither the ALSA headers nor pkg-config.
+[package]
+name = "alsa-sys"
+version = "0.4.0"
+edition = "2021"
+description = "ALSA FFI bindings for alsa-sys 0.4.0's API, resolved from libasound at run time"
+license = "MIT"
+# Kept from upstream, so no second crate claiming the native ALSA library can
+# end up in the same build.
+links = "alsa"
+build = "build.rs"
+
+[dependencies]
+libc = "0.2.178"

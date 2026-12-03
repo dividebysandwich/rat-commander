@@ -468,6 +468,20 @@ mod device {
         // rodio's own error callback prints to stderr, which would land on top
         // of the TUI; record the error instead.
         let on_error = move |e: rodio::cpal::StreamError| s.set_error(e.to_string());
+        // cpal plays through ALSA here, whose library is loaded on first use
+        // rather than linked (see vendor/alsa-sys): check it is installed
+        // before cpal calls into it.
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "dragonfly",
+            target_os = "freebsd",
+            target_os = "netbsd"
+        ))]
+        if !alsa_sys::library_available() {
+            return Err("audio playback needs the ALSA library (libasound.so.2), \
+                        which is not installed"
+                .to_string());
+        }
         quiet_stderr(|| {
             let builder = DeviceSinkBuilder::from_default_device().map_err(|e| e.to_string())?;
             let mut sink = builder

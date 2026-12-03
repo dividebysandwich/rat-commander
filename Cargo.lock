@@ -109,11 +109,8 @@ dependencies = [
 [[package]]
 name = "alsa-sys"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad7569085a265dd3f607ebecce7458eaab2132a84393534c95b18dcbc3f31e04"
 dependencies = [
  "libc",
- "pkg-config",
 ]
 
 [[package]]
@@ -3797,6 +3794,7 @@ checksum = "a611d15b50743feb4c76b7d03edcb0e64f399c26961e4efe6975bc398be6aa3d"
 name = "rat-commander"
 version = "1.10.0"
 dependencies = [
+ "alsa-sys",
  "ar-reshaper",
  "async-trait",
  "base64 0.22.1",

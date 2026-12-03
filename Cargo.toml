@@ -22,11 +22,14 @@ priority = "optional"
 maintainer-scripts = "packaging/debian"
 # Explicit dependencies (skips dpkg-shlibdeps, which cannot analyse the
 # cross-compiled arm64/armhf binaries on an x86_64 CI host). These shared
-# libraries ship by default on Debian and Raspberry Pi OS. `libasound2` is the
-# ALSA library audio playback links against; Debian 13 and Ubuntu 24.04 ship it
-# as `libasound2t64`, which provides the old name on 64-bit architectures (on
+# libraries ship by default on Debian and Raspberry Pi OS.
+depends = "libc6, libgcc-s1, libstdc++6, liblzma5"
+# `libasound2` is the ALSA library audio playback opens at run time — only
+# recommended, since without it everything but playback still works (a server
+# or VPS has no reason to carry it). Debian 13 and Ubuntu 24.04 ship it as
+# `libasound2t64`, which provides the old name on 64-bit architectures (on
 # 32-bit ones it is a different ABI — see the `noaudio` variant below).
-depends = "libc6, libgcc-s1, libstdc++6, liblzma5, libasound2"
+recommends = "libasound2"
 extended-description = """
 rat-commander is a self-contained, Midnight-Commander-style two-panel file
 manager for the terminal: internal viewer/editor, archives browsed as
@@ -47,7 +50,7 @@ assets = [
 # `cargo deb --variant=noaudio`.
 [package.metadata.deb.variants.noaudio]
 name = "rat-commander"
-depends = "libc6, libgcc-s1, libstdc++6, liblzma5"
+recommends = ""
 
 [features]
 default = ["rar", "sqlite", "audio"]
@@ -60,11 +63,12 @@ rar = ["dep:unrar"]
 # toolchain is unavailable — the Raspberry Pi cross-compile images do both.
 sqlite = ["dep:rusqlite"]
 # Audio playback in the viewer's and the Details view's audio view (rodio over
-# cpal). On Linux cpal links the system ALSA library, so building needs
-# `libasound2-dev` (the Raspberry Pi cross images install it through
-# Cross.toml). Without it the spectrogram and waveform are still drawn — the
-# decoding is pure Rust — but nothing can be played.
-audio = ["dep:rodio"]
+# cpal). On Linux and the BSDs cpal plays through ALSA, whose library is
+# opened at run time rather than linked (see vendor/alsa-sys), so neither
+# building nor running needs it installed: without it — or without this
+# feature — the spectrogram and waveform are still drawn, since the decoding is
+# pure Rust, but nothing can be played.
+audio = ["dep:rodio", "dep:alsa-sys"]
 
 [dependencies]
 async-trait = "0.1.92"
@@ -216,6 +220,12 @@ object = { version = "0.40.0", default-features = false, features = ["write"] }
 [build-dependencies]
 flate2 = "1.1.10"
 
+# The ALSA bindings cpal plays through on these systems, named here so the
+# audio output can ask whether the library is installed before opening a
+# device. The `[patch]` below swaps in the vendored copy.
+[target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "netbsd"))'.dependencies]
+alsa-sys = { version = "0.4.0", optional = true }
+
 # nix (chmod/chown/uid lookups, process signals) is Unix-only.
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31.3", features = ["fs", "user", "signal", "process", "term"] }
@@ -231,6 +241,12 @@ crossterm_winapi = "0.9.1"
 # the Windows tree through `directories` and `if-addrs`; this only names the
 # bindings it needs.
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_SystemInformation"] }
+
+# ALSA bindings that open libasound with dlopen on first use instead of linking
+# it, so `rc` starts on machines without the library (servers, VPSes,
+# containers) and builds without its headers. See vendor/alsa-sys/README.md.
+[patch.crates-io]
+alsa-sys = { path = "vendor/alsa-sys" }
 
 [profile.release]
 strip = true
