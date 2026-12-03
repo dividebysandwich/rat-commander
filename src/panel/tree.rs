@@ -41,31 +41,36 @@ pub struct TreeState {
     /// other panel here). Drives the command-line prompt, so it changes only on
     /// Enter — not as the cursor merely browses. Starts at the panel's directory.
     pub current: VfsPath,
+    /// Leave dot-directories out when expanding (the panel's hidden-files
+    /// toggle). The path down to the directory the tree was built for is kept
+    /// regardless, so building it inside `~/.config` still opens on it.
+    pub hide_dotfiles: bool,
 }
 
 impl TreeState {
     /// Build the tree for `cwd` on `backend`: rooted at the backend/drive root,
     /// expanded down to `cwd`, cursor on `cwd` (which is itself expanded so its
-    /// subdirectories are visible).
-    pub async fn build(backend: &Arc<dyn Vfs>, cwd: &VfsPath) -> TreeState {
+    /// subdirectories are visible). With `hide_dotfiles`, dot-directories are
+    /// left out, except those on the way down to `cwd`.
+    pub async fn build(backend: &Arc<dyn Vfs>, cwd: &VfsPath, hide_dotfiles: bool) -> TreeState {
         let chain = ancestor_chain(cwd); // [root, …, cwd]
         let mut rows = vec![TreeNode::new(chain[0].clone(), 0)];
         // Walk down the chain, expanding each level so the path to `cwd` is open.
         let mut idx = 0;
         for next in &chain[1..] {
-            expand_at(backend, &mut rows, idx).await;
+            expand_at(backend, &mut rows, idx, hide_dotfiles, Some(next)).await;
             match rows[idx + 1..].iter().position(|n| n.path == *next) {
                 Some(rel) => idx += 1 + rel,
                 None => break, // level unreadable or entry gone: stop descending
             }
         }
         // Reveal the target directory's own subdirectories.
-        expand_at(backend, &mut rows, idx).await;
+        expand_at(backend, &mut rows, idx, hide_dotfiles, None).await;
         // Start scrolled so the target sits at the top of the viewport — its
         // just-revealed children are then immediately visible below it, instead
         // of the cursor landing at the bottom amid its siblings (e.g. under a
         // huge `/tmp`). The renderer only scrolls further if the cursor moves.
-        TreeState { rows, cursor: idx, offset: idx, current: cwd.clone() }
+        TreeState { rows, cursor: idx, offset: idx, current: cwd.clone(), hide_dotfiles }
     }
 
     /// The directory under the cursor, if any.
@@ -104,7 +109,7 @@ impl TreeState {
         if self.rows[idx].expanded {
             collapse_at(&mut self.rows, idx);
         } else {
-            expand_at(backend, &mut self.rows, idx).await;
+            expand_at(backend, &mut self.rows, idx, self.hide_dotfiles, None).await;
         }
     }
 }
@@ -141,16 +146,29 @@ async fn read_subdirs(backend: &Arc<dyn Vfs>, path: &VfsPath) -> Vec<String> {
 }
 
 /// Expand `rows[idx]`: load its subdirectories and splice them in as new rows
-/// directly below it. A no-op if already expanded.
-async fn expand_at(backend: &Arc<dyn Vfs>, rows: &mut Vec<TreeNode>, idx: usize) {
+/// directly below it. A no-op if already expanded. With `hide_dotfiles`,
+/// dot-directories are skipped — all but `keep`, when that is one of them.
+async fn expand_at(
+    backend: &Arc<dyn Vfs>,
+    rows: &mut Vec<TreeNode>,
+    idx: usize,
+    hide_dotfiles: bool,
+    keep: Option<&VfsPath>,
+) {
     if rows[idx].expanded {
         return;
     }
     let base = rows[idx].path.clone();
     let depth = rows[idx].depth + 1;
     let children = read_subdirs(backend, &base).await;
-    let nodes: Vec<TreeNode> =
-        children.into_iter().map(|name| TreeNode::new(base.join(&name), depth)).collect();
+    let nodes: Vec<TreeNode> = children
+        .into_iter()
+        .map(|name| base.join(&name))
+        .filter(|path| {
+            !hide_dotfiles || !crate::panel::is_dotfile(&path.file_name()) || Some(path) == keep
+        })
+        .map(|path| TreeNode::new(path, depth))
+        .collect();
     rows[idx].expanded = true;
     rows.splice(idx + 1..idx + 1, nodes);
 }
@@ -186,6 +204,7 @@ mod tests {
         fs::create_dir_all(base.join("alpha/one")).unwrap();
         fs::create_dir_all(base.join("alpha/two")).unwrap();
         fs::create_dir_all(base.join("beta")).unwrap();
+        fs::create_dir_all(base.join("alpha/.dotdir/inner")).unwrap();
         fs::write(base.join("alpha/file.txt"), b"x").unwrap();
         base
     }
@@ -195,7 +214,7 @@ mod tests {
         let base = scratch_tree("build");
         let backend = Registry::default().local();
         let cwd = VfsPath::local(base.join("alpha"));
-        let tree = TreeState::build(&backend, &cwd).await;
+        let tree = TreeState::build(&backend, &cwd, false).await;
 
         // The cursor rests on the target directory…
         assert_eq!(tree.selected_path().unwrap().path, cwd.path);
@@ -214,7 +233,7 @@ mod tests {
         let base = scratch_tree("toggle");
         let backend = Registry::default().local();
         let cwd = VfsPath::local(base.join("alpha"));
-        let mut tree = TreeState::build(&backend, &cwd).await;
+        let mut tree = TreeState::build(&backend, &cwd, false).await;
 
         let with_children = tree.rows.len();
         // Cursor is on `alpha` (expanded). Toggling collapses its subtree.
@@ -225,6 +244,27 @@ mod tests {
         tree.toggle(&backend).await;
         assert_eq!(tree.rows.len(), with_children, "re-expanding restores the subtree");
         assert!(tree.rows[tree.cursor].expanded);
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn hiding_dotfiles_skips_dot_dirs_but_keeps_the_path_to_cwd() {
+        let base = scratch_tree("dot");
+        let backend = Registry::default().local();
+        let labels = |t: &TreeState| t.rows.iter().map(|n| n.label.clone()).collect::<Vec<_>>();
+
+        let shown = TreeState::build(&backend, &VfsPath::local(base.join("alpha")), false).await;
+        assert!(labels(&shown).contains(&".dotdir".to_string()));
+        let hidden = TreeState::build(&backend, &VfsPath::local(base.join("alpha")), true).await;
+        assert!(!labels(&hidden).contains(&".dotdir".to_string()), "{:?}", labels(&hidden));
+        assert!(labels(&hidden).contains(&"one".to_string()));
+
+        // Built from inside the dot-directory, the way down to it stays open.
+        let cwd = VfsPath::local(base.join("alpha/.dotdir"));
+        let inside = TreeState::build(&backend, &cwd, true).await;
+        assert_eq!(inside.selected_path().unwrap().path, cwd.path);
+        assert!(labels(&inside).contains(&"inner".to_string()));
 
         let _ = fs::remove_dir_all(&base);
     }

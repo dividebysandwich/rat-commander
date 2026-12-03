@@ -176,6 +176,10 @@ pub struct Panel {
     /// matched as a substring). When set, only matching entries (plus `..`) are
     /// listed. Distinct from the quick-search cursor jump. `None` = show all.
     pub filter: Option<String>,
+    /// Leave dotfiles and dot-directories (Unix "hidden" entries) out of the
+    /// listing and the Tree view (`Alt-.`, or the panel menu). `..` is always
+    /// kept. Off by default, so everything is shown.
+    pub hide_dotfiles: bool,
     /// Screen rects of the clickable `◀` / `▶` history arrows on the top border,
     /// recorded at render time for mouse hit-testing (`None` when not drawn).
     pub back_arrow: Option<Rect>,
@@ -248,6 +252,7 @@ impl Panel {
             forward: Vec::new(),
             in_history_nav: false,
             filter: None,
+            hide_dotfiles: false,
             back_arrow: None,
             fwd_arrow: None,
             git: None,
@@ -328,7 +333,7 @@ impl Panel {
     /// (Re)build the directory tree for the current directory. Called when the
     /// panel switches to Tree view, and when a Tree-view panel changes directory.
     pub async fn build_tree(&mut self) {
-        self.tree = Some(TreeState::build(&self.backend, &self.cwd).await);
+        self.tree = Some(TreeState::build(&self.backend, &self.cwd, self.hide_dotfiles).await);
     }
 
     /// Toggle (expand/collapse) the tree node under the cursor and return its
@@ -435,6 +440,9 @@ impl Panel {
                 // Prune the selection against the full (unfiltered) listing so a
                 // mark on a file the filter currently hides survives toggling it.
                 self.selection.retain_existing(&entries);
+                if self.hide_dotfiles {
+                    entries.retain(|e| e.name == ".." || !is_dotfile(&e.name));
+                }
                 // Apply the persistent listing filter (keeping `..` always).
                 if let Some(pattern) = &self.filter {
                     let m = FilterMatch::new(pattern);
@@ -665,6 +673,12 @@ impl Panel {
             None
         }
     }
+}
+
+/// Whether `name` is a dotfile or dot-directory — what the hidden-files toggle
+/// leaves out. `..` counts too; callers keep it explicitly.
+pub(crate) fn is_dotfile(name: &str) -> bool {
+    name.starts_with('.')
 }
 
 /// A compiled panel-filter matcher: a case-insensitive shell glob when the

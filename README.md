@@ -359,6 +359,7 @@ also has a Midnight-Commander-style alias: press **Esc** then a digit — `Esc 1
 | `Alt-O` | Show the cursor's directory on the other panel, and step down one entry |
 | `Alt-T` | Cycle view format (full / brief / details / tree / 3D / thumbnails) |
 | `Alt-Shift-I` | Set / clear the panel's persistent listing filter |
+| `Alt-.` | Show / hide dotfiles and dot-directories in the active panel (also in the panel menu) |
 | `Alt-Shift-H` | Shell history window (recall a command without running it) |
 | `Alt-G` | Open the **Git menu** (status, log, commit, push/pull, checkout, …) |
 | `Ctrl-G` / `Alt-D` | Git: stage/unstage the selection · diff the file against HEAD (`s` stages a hunk there) |

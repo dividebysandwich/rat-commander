@@ -86,7 +86,8 @@ impl AppState {
             {
                 self.menu = Some(
                     MenuBarState::new(idx, &self.session_list(), self.side_remote())
-                        .with_sort(self.panel_sorts()),
+                        .with_sort(self.panel_sorts())
+                        .with_dotfiles(self.panel_hide_dotfiles()),
                 );
                 self.alt_hint = false;
                 return Flow::Continue;
@@ -301,6 +302,7 @@ impl AppState {
                 self.panels[side].sort.dirs_first = !self.panels[side].sort.dirs_first;
                 self.panels[side].resort();
             }
+            MenuAction::ToggleHidden(side) => self.toggle_dotfiles(side).await,
             MenuAction::SwapPanels => self.panels.swap(0, 1),
             MenuAction::Refresh => self.reload_all().await,
             MenuAction::ToggleSplit => self.split = self.split.toggle(),
@@ -640,6 +642,8 @@ impl AppState {
             // persistent listing filter (which used to hold the plain Alt-I).
             KeyCode::Char('i') if alt && !ctrl => self.sync_other_panel().await,
             KeyCode::Char('I') if alt && !ctrl => self.open_panel_filter(),
+            // Alt-. shows / hides dotfiles (Midnight Commander's key for it).
+            KeyCode::Char('.') if alt && !ctrl => self.toggle_dotfiles(self.active).await,
             // Alt-O shows the cursor's directory on the other panel and steps on.
             KeyCode::Char('o') if alt && !ctrl => self.chdir_other_panel().await,
             // Alt-T cycles the listing type (full / brief / details / tree / 3D).
@@ -1075,13 +1079,34 @@ impl AppState {
         let active = if self.active == 0 { 0 } else { 4 };
         self.menu = Some(
             MenuBarState::new(active, &self.session_list(), self.side_remote())
-                .with_sort(self.panel_sorts()),
+                .with_sort(self.panel_sorts())
+                .with_dotfiles(self.panel_hide_dotfiles()),
         );
     }
 
     /// Each panel's `[left, right]` sort settings, ticked in the Sort order submenus.
     pub(in crate::app::state) fn panel_sorts(&self) -> [crate::panel::sort::SortConfig; 2] {
         [self.panels[0].sort, self.panels[1].sort]
+    }
+
+    /// Whether each panel hides its dotfiles, for ticking the panel menus.
+    pub(in crate::app::state) fn panel_hide_dotfiles(&self) -> [bool; 2] {
+        [self.panels[0].hide_dotfiles, self.panels[1].hide_dotfiles]
+    }
+
+    /// Show or hide panel `side`'s dotfiles and dot-directories (Alt-., or the
+    /// panel menu), re-reading its listing — and its tree, in Tree view.
+    pub(in crate::app::state) async fn toggle_dotfiles(&mut self, side: usize) {
+        let p = &mut self.panels[side];
+        p.hide_dotfiles = !p.hide_dotfiles;
+        // A panelized result list is not a directory listing: leave it be, the
+        // setting applies from the next reload.
+        if !p.is_panelized() {
+            let _ = p.refresh().await;
+        }
+        if p.is_tree() {
+            p.build_tree().await;
+        }
     }
 
     pub(in crate::app::state) fn open_user_menu(&mut self) {

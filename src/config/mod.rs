@@ -482,6 +482,9 @@ pub struct Config {
     /// Each panel's persistent listing filter (`Alt-Shift-I`); empty = none.
     #[serde(default)]
     pub panel_filters: [String; 2],
+    /// Whether each panel hides its dotfiles and dot-directories (`Alt-.`).
+    #[serde(default)]
+    pub panel_hide_dotfiles: [bool; 2],
     /// Each panel's extra directory tabs, in tab order. Only plain-local tabs
     /// are saved — a remote one would need credentials we deliberately don't
     /// keep, exactly as for `panel_dirs`. Empty (the default, and what an older
@@ -551,6 +554,7 @@ impl Default for Config {
             bookmarks: Vec::new(),
             panel_dirs: [String::new(), String::new()],
             panel_filters: [String::new(), String::new()],
+            panel_hide_dotfiles: [false, false],
             panel_tabs: [Vec::new(), Vec::new()],
             panel_tab_active: [0, 0],
             split_horizontal: false,

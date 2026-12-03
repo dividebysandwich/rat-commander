@@ -155,6 +155,7 @@ fn menu_accelerators_are_unique_per_menu_in_every_language() {
             "T&humbnails view",
             "&Activity log",
             "&Sort order",
+            "Show hidde&n files",
             "SFT&P connection...",
             "F&TP connection...",
             "FTPS c&onnection...",

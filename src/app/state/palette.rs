@@ -102,6 +102,7 @@ impl AppState {
         entries.extend([
             cmd("&Reverse order", MenuAction::ToggleReverse(side)),
             cmd("&Directories first", MenuAction::ToggleDirsFirst(side)),
+            cmd("Show hidde&n files", MenuAction::ToggleHidden(side)),
             cmd("SFT&P connection...", MenuAction::Connect(side, Protocol::Sftp)),
             cmd("F&TP connection...", MenuAction::Connect(side, Protocol::Ftp)),
             cmd("FTPS c&onnection...", MenuAction::Connect(side, Protocol::Ftps)),

@@ -32,6 +32,7 @@ impl AppState {
             if !filter.is_empty() {
                 panel.filter = Some(filter.clone());
             }
+            panel.hide_dotfiles = config.panel_hide_dotfiles[i];
 
             // Restore the saved tabs, dropping any whose directory has gone.
             // The *active* panel keeps its launch directory in the front tab
@@ -212,6 +213,7 @@ impl AppState {
                 String::new()
             };
             self.config.panel_filters[i] = self.panels[i].filter.clone().unwrap_or_default();
+            self.config.panel_hide_dotfiles[i] = self.panels[i].hide_dotfiles;
 
             // Tabs, on the same "only what can be restored" rule as panel_dirs:
             // a remote or in-archive tab needs state we deliberately don't keep.

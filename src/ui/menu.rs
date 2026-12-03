@@ -102,6 +102,8 @@ pub enum MenuAction {
     ToggleReverse(usize),
     /// Toggle grouping directories before files in a panel's listing.
     ToggleDirsFirst(usize),
+    /// Show or hide a panel's dotfiles and dot-directories (Alt-.).
+    ToggleHidden(usize),
     SwapPanels,
     Refresh,
     ToggleSplit,
@@ -214,6 +216,7 @@ impl MenuBarState {
                 item("&Activity log", MenuAction::SetFormat(side, ViewFormat::Activity)),
                 sep(),
                 item_sub("&Sort order", "▶", MenuAction::SortMenu, sort_menu_items(side)),
+                item_key("Show hidde&n files", "Alt-.", MenuAction::ToggleHidden(side)),
                 sep(),
                 item("SFT&P connection...", MenuAction::Connect(side, Protocol::Sftp)),
                 item("F&TP connection...", MenuAction::Connect(side, Protocol::Ftp)),
@@ -366,6 +369,19 @@ impl MenuBarState {
                     (true, _) => "✓",
                     (false, s) => s,
                 };
+            }
+        }
+        self
+    }
+
+    /// Tick each panel's "Show hidden files" item while its dotfiles are shown.
+    /// `hide` is `[left, right]`: whether each panel hides them.
+    pub fn with_dotfiles(mut self, hide: [bool; 2]) -> Self {
+        for (menu, hidden) in [(0, hide[0]), (4, hide[1])] {
+            for it in &mut self.menus[menu].items {
+                if matches!(it.action, MenuAction::ToggleHidden(_)) && !hidden {
+                    it.shortcut = "✓ Alt-.";
+                }
             }
         }
         self
@@ -649,6 +665,26 @@ mod tests {
                 ("&Reverse order".to_string(), "✓ Ctrl-E")
             ]
         );
+    }
+
+    #[test]
+    fn show_hidden_item_toggles_and_is_ticked_while_dotfiles_show() {
+        let mut m = MenuBarState::new(0, &[], [false, false]);
+        assert!(matches!(
+            m.handle_key(key('n')),
+            MenuSignal::Activate(MenuAction::ToggleHidden(0))
+        ));
+        let m = MenuBarState::new(0, &[], [false, false]).with_dotfiles([false, true]);
+        let shortcut = |menu: usize| {
+            m.menus[menu]
+                .items
+                .iter()
+                .find(|it| matches!(it.action, MenuAction::ToggleHidden(_)))
+                .expect("panel menu has a Show hidden files item")
+                .shortcut
+        };
+        assert_eq!(shortcut(0), "✓ Alt-.", "left panel shows its dotfiles");
+        assert_eq!(shortcut(4), "Alt-.", "right panel hides them");
     }
 
     /// Index of the File menu's Git parent item.

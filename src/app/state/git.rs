@@ -505,7 +505,8 @@ impl AppState {
     pub(in crate::app::state) fn open_git_menu(&mut self) {
         self.menu = Some(
             MenuBarState::new_git(&self.session_list(), self.side_remote())
-                .with_sort(self.panel_sorts()),
+                .with_sort(self.panel_sorts())
+                .with_dotfiles(self.panel_hide_dotfiles()),
         );
         self.alt_hint = false;
     }

@@ -30,6 +30,7 @@ rtl = true
 "Sort: &Access time" = "الفرز: وقت الوصول (&A)"
 "Sort: &Birth time" = "الفرز: وقت الإنشاء (&B)"
 "&Directories first" = "الأدلة أولاً (&D)"
+"Show hidde&n files" = "إظهار الملفات المخفية (&N)"
 "SFT&P connection..." = "اتصال SFTP… (&P)"
 "F&TP connection..." = "اتصال FTP… (&T)"
 "S&CP connection..." = "اتصال SCP… (&C)"

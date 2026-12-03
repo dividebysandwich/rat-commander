@@ -7138,3 +7138,45 @@ async fn the_git_diff_carries_the_hunks_that_staging_acts_on() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn alt_dot_hides_and_shows_dotfiles_and_the_setting_persists() {
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = std::env::temp_dir().join(format!("rc_dot_{}_{nanos}", std::process::id()));
+    std::fs::create_dir_all(root.join(".git")).unwrap();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join(".bashrc"), b"x").unwrap();
+    std::fs::write(root.join("visible.txt"), b"x").unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.panels[0].cwd = VfsPath::local(&root);
+    st.panels[0].backend = st.registry.local();
+    st.panels[0].reload().await.unwrap();
+    st.active = 0;
+    let names = |st: &AppState| -> Vec<String> {
+        st.panels[0].entries.iter().map(|e| e.name.clone()).collect()
+    };
+    assert!(names(&st).contains(&".bashrc".to_string()), "dotfiles show by default");
+    // A mark on a dotfile survives hiding it, but is not acted on while hidden.
+    st.panels[0].selection.toggle(".bashrc");
+    st.panels[0].selection.toggle("visible.txt");
+
+    let alt_dot = KeyEvent::new(KeyCode::Char('.'), KeyModifiers::ALT);
+    st.handle_key(alt_dot).await;
+    let hidden = names(&st);
+    assert!(hidden.contains(&"..".to_string()), "`..` is never hidden: {hidden:?}");
+    assert!(hidden.contains(&"src".to_string()) && hidden.contains(&"visible.txt".to_string()));
+    assert!(!hidden.contains(&".bashrc".to_string()) && !hidden.contains(&".git".to_string()));
+    assert_eq!(st.panels[0].operation_targets(), vec![VfsPath::local(&root).join("visible.txt")]);
+
+    st.capture_session();
+    assert_eq!(st.config.panel_hide_dotfiles, [true, false]);
+
+    st.handle_key(alt_dot).await;
+    assert!(names(&st).contains(&".git".to_string()), "Alt-. again shows them");
+    assert!(st.panels[0].selection.is_marked(".bashrc"), "the mark came back with the file");
+
+    std::fs::remove_dir_all(&root).ok();
+}
