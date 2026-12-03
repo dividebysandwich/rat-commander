@@ -1041,12 +1041,15 @@ struct Backdrop {
     dialogs: u32,
 }
 
-const SHOWCASE_BACKDROPS: [Backdrop; 5] = [
+const SHOWCASE_BACKDROPS: [Backdrop; 8] = [
     Backdrop { name: "Tron", panels: 0x06334d, dialogs: 0x0a3d5a },
     Backdrop { name: "Graphite", panels: 0x2c313a, dialogs: 0x191c21 },
     Backdrop { name: "Synthwave", panels: 0x4a1046, dialogs: 0x4a1f6b },
     Backdrop { name: "Aurora", panels: 0x0f4a40, dialogs: 0x123f4a },
     Backdrop { name: "Coral Reef", panels: 0x56303a, dialogs: 0x3c3040 },
+    Backdrop { name: "Sunset", panels: 0x5a1f38, dialogs: 0x55281e },
+    Backdrop { name: "Bordeaux", panels: 0x4a0f22, dialogs: 0x4a2a14 },
+    Backdrop { name: "Sunrise", panels: 0xfbd8c4, dialogs: 0xe8d4f2 },
 ];
 
 /// The presets built on a pair of opposing hues frame their dialogs in one hue
@@ -1055,12 +1058,13 @@ const SHOWCASE_BACKDROPS: [Backdrop; 5] = [
 /// the pair. Each wash stays about as dark as the surface it leaves, so the text
 /// keeps its contrast across the whole dialog. Only the dialog ramp's far end is
 /// replaced; its direction and everything else stay derived.
-const CONTRAST_DIALOGS: [(&str, u32); 5] = [
+const CONTRAST_DIALOGS: [(&str, u32); 6] = [
     ("Anaglyph", 0x561424),
     ("Fire and Ice", 0x50240c),
     ("Acid", 0x520f40),
     ("Regalia", 0x4a1450),
     ("Patina", 0x0a3a37),
+    ("Lacquer", 0x0c3a2c),
 ];
 
 /// The gradients a preset carries by default, derived from its own colors.
@@ -2616,6 +2620,125 @@ pub static PALETTES: &[Palette] = &[
         bright_cyan: rgb(0xf5a86a),
         bright_white: rgb(0xffffff),
     },
+    // Lacquer: jade and vermilion on black lacquerware — a jade cursor sweeping
+    // into sky blue, vermilion frames, menus and text fields around dialogs
+    // washed with deep jade, gold highlights.
+    Palette {
+        name: "Lacquer",
+        bg: rgb(0x0f0c0a),
+        fg: rgb(0xf0e6da),
+        black: rgb(0x0f0c0a),
+        red: rgb(0xd8361f),
+        green: rgb(0x3fb87f),
+        yellow: rgb(0xe0a84a),
+        blue: rgb(0x5a1e14),
+        magenta: rgb(0xc0304a),
+        cyan: rgb(0xe8553a),
+        white: rgb(0xf0e6da),
+        bright_black: rgb(0x3a2e28),
+        bright_red: rgb(0xff8a5a),
+        bright_green: rgb(0x9be37a),
+        bright_yellow: rgb(0xffd27a),
+        bright_blue: rgb(0x2ec48f),
+        bright_magenta: rgb(0x3ab0e8),
+        bright_cyan: rgb(0xff5a3c),
+        bright_white: rgb(0xffffff),
+    },
+    // More themes built around their backdrop (see [`SHOWCASE_BACKDROPS`]).
+    //
+    // Sunset: a dusk-indigo sky glowing rose towards the horizon, the cursor and
+    // bars sweeping amber into coral, lavender frames and highlights.
+    Palette {
+        name: "Sunset",
+        bg: rgb(0x1c1030),
+        fg: rgb(0xf8e8e0),
+        black: rgb(0x140a22),
+        red: rgb(0xff5a5a),
+        green: rgb(0x7fd98a),
+        yellow: rgb(0xf0b050),
+        blue: rgb(0x4a2560),
+        magenta: rgb(0xe05a9a),
+        cyan: rgb(0x8fb8ff),
+        white: rgb(0xf8e8e0),
+        bright_black: rgb(0x3d2a52),
+        bright_red: rgb(0xff8060),
+        bright_green: rgb(0x9ee493),
+        bright_yellow: rgb(0xffe08a),
+        bright_blue: rgb(0xffa040),
+        bright_magenta: rgb(0xff5e7e),
+        bright_cyan: rgb(0xc9a7ff),
+        bright_white: rgb(0xffffff),
+    },
+    // Bordeaux: wine-dark panels deepening to crimson and dialogs fading to old
+    // oak, the cursor and bars sweeping gold into champagne, rose frames.
+    Palette {
+        name: "Bordeaux",
+        bg: rgb(0x1e0a10),
+        fg: rgb(0xf3e4dc),
+        black: rgb(0x16070c),
+        red: rgb(0xff5a5a),
+        green: rgb(0x8fbf6a),
+        yellow: rgb(0xd9a441),
+        blue: rgb(0x5a1426),
+        magenta: rgb(0xc04070),
+        cyan: rgb(0xd98fa0),
+        white: rgb(0xf3e4dc),
+        bright_black: rgb(0x45202c),
+        bright_red: rgb(0xff7a5c),
+        bright_green: rgb(0xa8d88a),
+        bright_yellow: rgb(0xfff0c8),
+        bright_blue: rgb(0xe8b84a),
+        bright_magenta: rgb(0xf5dfb0),
+        bright_cyan: rgb(0xf07a98),
+        bright_white: rgb(0xffffff),
+    },
+    // Sunrise: a light theme — warm paper brightening to peach down the panels
+    // and lilac across the dialogs, a coral cursor sweeping into rose, teal
+    // frames. Every accent stays dark enough to read on the pale ground.
+    Palette {
+        name: "Sunrise",
+        bg: rgb(0xfdf4ea),
+        fg: rgb(0x3d2c26),
+        black: rgb(0x2b1f1a),
+        red: rgb(0xc73a2a),
+        green: rgb(0x3f8a3a),
+        yellow: rgb(0x9a6a00),
+        blue: rgb(0x4f5fa8),
+        magenta: rgb(0xb03a78),
+        cyan: rgb(0x2a8a8a),
+        white: rgb(0x6e5a50),
+        bright_black: rgb(0xb8a598),
+        bright_red: rgb(0xb8322a),
+        bright_green: rgb(0x2f7f3a),
+        bright_yellow: rgb(0xa86a00),
+        bright_blue: rgb(0xd9532e),
+        bright_magenta: rgb(0xc2367a),
+        bright_cyan: rgb(0x1f7f86),
+        bright_white: rgb(0xffffff),
+    },
+    // Citrus: dark olive peel under a tangerine cursor and bars sweeping into
+    // lemon-lime, lime frames, mint executables.
+    Palette {
+        name: "Citrus",
+        bg: rgb(0x16190f),
+        fg: rgb(0xeef0dc),
+        black: rgb(0x10120a),
+        red: rgb(0xff5a3a),
+        green: rgb(0x7fc241),
+        yellow: rgb(0xe8b830),
+        blue: rgb(0x2e4a12),
+        magenta: rgb(0xff7aa8),
+        cyan: rgb(0x8fd06a),
+        white: rgb(0xeef0dc),
+        bright_black: rgb(0x343a24),
+        bright_red: rgb(0xff6e4a),
+        bright_green: rgb(0x5fe0a0),
+        bright_yellow: rgb(0xffe14d),
+        bright_blue: rgb(0xff9a1f),
+        bright_magenta: rgb(0xd4e830),
+        bright_cyan: rgb(0xc0f060),
+        bright_white: rgb(0xffffff),
+    },
 ];
 
 #[cfg(test)]
@@ -3318,6 +3441,50 @@ mod tests {
             // Sanity: distinct bg/fg and a non-trivial gradient.
             assert_ne!(t.panel_bg, t.panel_fg, "{name} bg == fg");
             assert_ne!(t.gradient_at(0, 10), t.gradient_at(9, 10), "{name} flat gradient");
+        }
+    }
+
+    #[test]
+    fn the_newer_gradient_themes_keep_every_text_readable_along_its_ramp() {
+        // Each piece of text against the surface it sits on, checked at both
+        // ends of that surface's gradient (and the flat color when it has none).
+        for name in ["Lacquer", "Sunset", "Bordeaux", "Sunrise", "Citrus"] {
+            let s = builtin_specs()
+                .into_iter()
+                .find(|s| s.name == name)
+                .unwrap_or_else(|| panic!("{name} is not a preset"));
+            let ends = |role: GradRole| {
+                let base = s.gradient_base(role);
+                match s.gradients.get(role) {
+                    Some(g) => vec![g.from.unwrap_or(base), g.to],
+                    None => vec![base],
+                }
+            };
+            let pairs: Vec<(&str, Color, GradRole)> = vec![
+                ("panel text", s.panel_fg, GradRole::PanelBg),
+                ("files", s.file_fg, GradRole::PanelBg),
+                ("dirs", s.dir_fg, GradRole::PanelBg),
+                ("executables", s.exec_fg, GradRole::PanelBg),
+                ("marked", s.marked_fg, GradRole::PanelBg),
+                ("header", s.header_fg, GradRole::PanelBg),
+                ("cursor", s.cursor_fg, GradRole::CursorBg),
+                ("menu bar", s.bar_fg, GradRole::MenubarBg),
+                ("F-key labels", s.bar_fg, GradRole::FkeyLabelBg),
+                ("dialog text", s.dialog_fg, GradRole::DialogBg),
+                ("dialog title", s.dialog_title, GradRole::DialogBg),
+                ("dialog selection", s.dialog_selection_fg, GradRole::DialogSelectionBg),
+                ("menu text", s.menu_fg, GradRole::MenuBg),
+                ("menu selection", s.menu_selection_fg, GradRole::MenuSelectionBg),
+                ("input", s.input_fg, GradRole::InputBg),
+                ("button", s.button_fg, GradRole::ButtonBg),
+                ("focused button", s.button_focused_fg, GradRole::ButtonFocusedBg),
+            ];
+            for (what, fg, role) in pairs {
+                for bg in ends(role) {
+                    let d = (luma(fg) - luma(bg)).abs();
+                    assert!(d >= 70.0, "{name}: {what} {fg:?} on {bg:?} is too faint ({d:.0})");
+                }
+            }
         }
     }
 
