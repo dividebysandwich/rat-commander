@@ -46,9 +46,8 @@ const BUILTIN_FILES: &[(&str, &str)] = &[
 pub struct Catalog {
     /// Display name (e.g. "English", "Deutsch"), shown in the Settings chooser.
     pub name: String,
-    /// Short language code (informational).
+    /// Short language code (`de`, `zh-Hans`), accepted by `rc --language`.
     #[serde(default)]
-    #[allow(dead_code)] // parsed from lang files as schema; not read by the app
     pub code: String,
     /// Right-to-left script (Arabic, Persian, …). Drives optional reshaping so
     /// the text reads correctly on terminals without their own bidi support.
@@ -207,6 +206,22 @@ pub fn set_active_by_name(name: &str) -> bool {
     } else {
         false
     }
+}
+
+/// Find a language by display name or code, ignoring case, among the built-in
+/// and user `lang/` files (generating those first, as [`load_languages`] does).
+/// Gives the language's display name, or — when nothing matches — the
+/// available languages as `code  name` lines for an error message.
+pub fn resolve_language(query: &str) -> Result<String, Vec<String>> {
+    find_language(&ensure_and_discover(), query)
+}
+
+fn find_language(cats: &[Catalog], query: &str) -> Result<String, Vec<String>> {
+    let q = query.trim();
+    cats.iter()
+        .find(|c| c.code.eq_ignore_ascii_case(q) || c.name.to_lowercase() == q.to_lowercase())
+        .map(|c| c.name.clone())
+        .ok_or_else(|| cats.iter().map(|c| format!("{:<8} {}", c.code, c.name)).collect())
 }
 
 /// Load languages at startup: generate the `lang/` directory (English + German)

@@ -381,3 +381,16 @@ fn translated_literals(src: &str) -> Vec<String> {
     }
     out
 }
+
+#[test]
+fn languages_resolve_by_code_or_name_ignoring_case() {
+    let cats = builtin_catalogs();
+    assert_eq!(find_language(&cats, "de").as_deref(), Ok("Deutsch"));
+    assert_eq!(find_language(&cats, "ZH-hans").as_deref(), Ok("中文（简体）"));
+    assert_eq!(find_language(&cats, "deutsch").as_deref(), Ok("Deutsch"));
+    assert_eq!(find_language(&cats, " en ").as_deref(), Ok("English"));
+    // No match lists every language, code first.
+    let list = find_language(&cats, "klingon").unwrap_err();
+    assert_eq!(list.len(), cats.len());
+    assert!(list.iter().any(|l| l.starts_with("de ") && l.ends_with("Deutsch")));
+}

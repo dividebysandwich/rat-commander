@@ -88,7 +88,37 @@ fn main() {
     // `--edit`), or through the `rcedit` shim — a symlink (Unix) or `.cmd`
     // (Windows) that points back at this binary. With no file, the editor
     // opens on a fresh, unnamed buffer whose first save prompts for a name.
-    let (startup, last_dir_file) = parse_args(&argv);
+    let Args { startup, last_dir_file, mut overrides } = match parse_args(&argv) {
+        Ok(Command::Run(args)) => args,
+        Ok(Command::Help) => {
+            print!("{}", help_text());
+            return;
+        }
+        Ok(Command::Version) => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        Err(msg) => {
+            eprintln!("rc: {msg}\nTry 'rc --help' for more information.");
+            std::process::exit(2);
+        }
+    };
+    // `--language` takes a name or a code; settle it on the display name the
+    // config stores, and refuse an unknown one before the screen is taken over.
+    if let Some(query) = overrides.language.take() {
+        match l10n::resolve_language(&query) {
+            Ok(name) => overrides.language = Some(name),
+            Err(available) => {
+                eprintln!("rc: unknown language '{query}'. Available languages:");
+                for line in available {
+                    eprintln!("  {line}");
+                }
+                std::process::exit(2);
+            }
+        }
+    }
+    // Applied by `Config::load`, for this run only (never saved).
+    config::set_cli_overrides(overrides);
 
     let rt = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
@@ -118,34 +148,139 @@ pub enum Startup {
     EditNew,
 }
 
-/// Split the command line into the start mode and the optional "write the
-/// directory I quit in here" file (`--print-last-dir <FILE>`, or `-P <FILE>`).
-///
-/// The flag is removed before the rest is handed to [`editor_startup`], so it
-/// can sit anywhere on the line and still leave `rc -P /tmp/x /edit notes.txt`
-/// working. A bare `-P` with nothing after it is ignored rather than fatal.
-fn parse_args(argv: &[std::ffi::OsString]) -> (Startup, Option<std::path::PathBuf>) {
+/// What the command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+enum Command {
+    /// Start the program.
+    Run(Args),
+    /// `--help`: print the options and exit.
+    Help,
+    /// `--version`: print the version and exit.
+    Version,
+}
+
+/// The settings for a normal start, from the command line.
+#[derive(Debug, PartialEq, Eq)]
+struct Args {
+    startup: Startup,
+    /// Where to write the directory rc quits in (`--print-last-dir`, `-P`).
+    last_dir_file: Option<std::path::PathBuf>,
+    /// Settings forced for this run only. `language` still holds the name or
+    /// code as typed; `main` resolves it.
+    overrides: config::CliOverrides,
+}
+
+/// The `--help` text.
+fn help_text() -> String {
+    format!(
+        "\
+rat-commander {version} — {description}
+
+Usage:
+  rc [OPTIONS]                  start the file manager
+  rc [OPTIONS] /edit [FILE]     open FILE in the editor (a blank buffer without
+                                FILE); --edit works too, as does the rcedit shim
+
+Options:
+  -h, --help                    print this help and exit
+  -V, --version                 print the version and exit
+  -P, --print-last-dir FILE     on exit, write the current directory to FILE
+                                (for a shell wrapper that cds there)
+
+Settings for this run only (the config file is not changed):
+      --graphics MODE           terminal pixel graphics: auto, off, kitty,
+                                sixel or iterm
+      --truecolor               use 24-bit color
+      --no-truecolor            use the terminal's indexed colors
+      --animations              enable animations
+      --no-animations           disable animations
+  -l, --language LANG           UI language, by code (de, ja, zh-Hans, ...) or
+                                name (Deutsch, ...)
+      --reshape-rtl             reshape right-to-left text (Arabic, Persian)
+                                for terminals without bidi support
+      --no-reshape-rtl          leave right-to-left text to the terminal
+
+Options taking a value also accept --option=VALUE. Use -- to end the options,
+e.g. rc /edit -- -file-starting-with-dash
+",
+        version = env!("CARGO_PKG_VERSION"),
+        description = env!("CARGO_PKG_DESCRIPTION"),
+    )
+}
+
+/// Parse the command line: options may sit anywhere, and what is left decides
+/// the start mode (see [`editor_startup`]), so `rc -P /tmp/x /edit notes.txt`
+/// and `rc /edit notes.txt --language de` both work. A bare `-P` with nothing
+/// after it is ignored rather than fatal. Unknown options, missing values and
+/// unknown graphics modes are errors (the message to print).
+fn parse_args(argv: &[std::ffi::OsString]) -> Result<Command, String> {
     let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
     let mut last_dir_file = None;
-    let mut i = 1;
-    while i < argv.len() {
-        match argv[i].to_str() {
-            Some("--print-last-dir" | "-P") => {
-                if let Some(file) = argv.get(i + 1) {
+    let mut overrides = config::CliOverrides::default();
+    let mut args = argv.iter().skip(1);
+    while let Some(arg) = args.next() {
+        let Some(text) = arg.to_str() else {
+            rest.push(arg);
+            continue;
+        };
+        // `--name=value` carries its value inline; otherwise a value-taking
+        // option takes the next argument.
+        let (name, inline) = match text.split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n, Some(v.to_string())),
+            _ => (text, None),
+        };
+        let takes_value = matches!(name, "--print-last-dir" | "--graphics" | "--language");
+        if inline.is_some() && !takes_value {
+            return Err(format!("option '{name}' takes no value"));
+        }
+        let mut value = |opt: &str| -> Result<String, String> {
+            match inline.clone() {
+                Some(v) => Ok(v),
+                None => args
+                    .next()
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .ok_or_else(|| format!("option '{opt}' needs a value")),
+            }
+        };
+        match name {
+            "-h" | "--help" => return Ok(Command::Help),
+            "-V" | "--version" => return Ok(Command::Version),
+            "--print-last-dir" | "-P" => {
+                if let Ok(file) = value(name) {
                     last_dir_file = Some(std::path::PathBuf::from(file));
-                    i += 1;
                 }
             }
-            _ => rest.push(argv[i].as_os_str()),
+            "--graphics" => {
+                let mode = value(name)?;
+                let canonical = config::graphics_mode(&mode).ok_or_else(|| {
+                    format!("unknown graphics mode '{mode}' (use auto, off, kitty, sixel or iterm)")
+                })?;
+                overrides.graphics = Some(canonical.to_string());
+            }
+            "--truecolor" => overrides.truecolor = Some(true),
+            "--no-truecolor" => overrides.truecolor = Some(false),
+            "--animations" => overrides.animation = Some(true),
+            "--no-animations" => overrides.animation = Some(false),
+            "-l" | "--language" => overrides.language = Some(value(name)?),
+            "--reshape-rtl" => overrides.reshape_rtl = Some(true),
+            "--no-reshape-rtl" => overrides.reshape_rtl = Some(false),
+            "--" => {
+                rest.extend(args.by_ref().map(|a| a.as_os_str()));
+                break;
+            }
+            "--edit" => rest.push(arg),
+            _ if text.starts_with('-') && text != "-" => {
+                return Err(format!("unknown option '{text}'"));
+            }
+            _ => rest.push(arg),
         }
-        i += 1;
     }
     let startup = editor_startup(
         argv.first().map(|s| s.as_os_str()),
         rest.first().copied(),
         rest.get(1).copied(),
     );
-    (startup, last_dir_file)
+    Ok(Command::Run(Args { startup, last_dir_file, overrides }))
 }
 
 /// Decide how to start from the program name (`argv0`) and the first two
@@ -178,9 +313,24 @@ fn editor_startup(
 
 #[cfg(test)]
 mod tests {
-    use super::{Startup, editor_startup, parse_args};
+    use super::{Args, Command, Startup, editor_startup};
+    use crate::config::CliOverrides;
     use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
+
+    /// The start mode and `--print-last-dir` file for a command line that must
+    /// parse into a normal start.
+    fn parse_args(argv: &[OsString]) -> (Startup, Option<PathBuf>) {
+        let args = run_args(argv);
+        (args.startup, args.last_dir_file)
+    }
+
+    fn run_args(argv: &[OsString]) -> Args {
+        match super::parse_args(argv) {
+            Ok(Command::Run(args)) => args,
+            other => panic!("expected a normal start, got {other:?}"),
+        }
+    }
 
     fn os(s: &str) -> &OsStr {
         OsStr::new(s)
@@ -274,5 +424,84 @@ mod tests {
         let (startup, file) = parse_args(&argv(&["rc", "-P"]));
         assert_eq!(startup, Startup::Panels);
         assert_eq!(file, None);
+    }
+
+    #[test]
+    fn help_and_version_win_wherever_they_sit() {
+        for flag in ["--help", "-h"] {
+            assert_eq!(super::parse_args(&argv(&["rc", flag])), Ok(Command::Help));
+            assert_eq!(super::parse_args(&argv(&["rc", "/edit", "x", flag])), Ok(Command::Help));
+        }
+        for flag in ["--version", "-V"] {
+            assert_eq!(super::parse_args(&argv(&["rc", flag])), Ok(Command::Version));
+        }
+    }
+
+    #[test]
+    fn display_overrides_are_collected() {
+        let args = run_args(&argv(&[
+            "rc",
+            "--graphics",
+            "Kitty",
+            "--no-truecolor",
+            "--animations",
+            "--language=de",
+            "--no-reshape-rtl",
+        ]));
+        assert_eq!(args.startup, Startup::Panels);
+        assert_eq!(
+            args.overrides,
+            CliOverrides {
+                graphics: Some("kitty".into()),
+                truecolor: Some(false),
+                animation: Some(true),
+                language: Some("de".into()),
+                reshape_rtl: Some(false),
+            }
+        );
+        // The last of a pair wins, and the editor start is unaffected.
+        let args = run_args(&argv(&[
+            "rc",
+            "--truecolor",
+            "/edit",
+            "notes.txt",
+            "--no-animations",
+            "-l",
+            "ja",
+            "--graphics=iterm2",
+            "--reshape-rtl",
+            "--no-truecolor",
+            "--truecolor",
+        ]));
+        assert_eq!(args.startup, Startup::Edit(PathBuf::from("notes.txt")));
+        assert_eq!(args.overrides.truecolor, Some(true));
+        assert_eq!(args.overrides.animation, Some(false));
+        assert_eq!(args.overrides.language.as_deref(), Some("ja"));
+        assert_eq!(args.overrides.graphics.as_deref(), Some("iterm"));
+        assert_eq!(args.overrides.reshape_rtl, Some(true));
+        // No options, no overrides.
+        assert!(run_args(&argv(&["rc"])).overrides.is_empty());
+    }
+
+    #[test]
+    fn bad_options_are_errors() {
+        for line in [
+            &["rc", "--frobnicate"][..],
+            &["rc", "-x"],
+            &["rc", "--graphics"],
+            &["rc", "--graphics", "vga"],
+            &["rc", "--language"],
+            &["rc", "--truecolor=yes"],
+        ] {
+            assert!(super::parse_args(&argv(line)).is_err(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn double_dash_ends_the_options() {
+        let (startup, _) = parse_args(&argv(&["rc", "/edit", "--", "-notes.txt"]));
+        assert_eq!(startup, Startup::Edit(PathBuf::from("-notes.txt")));
+        let (startup, _) = parse_args(&argv(&["rc", "--", "/edit", "--help"]));
+        assert_eq!(startup, Startup::Edit(PathBuf::from("--help")));
     }
 }

@@ -2300,6 +2300,26 @@ If even the fallback no longer exists, the directory `rc` itself was started in
 is written instead. The file is only written when the flag is given, so `rc`
 started without it behaves exactly as before.
 
+### Command-line options
+
+`rc --help` lists every option; `rc --version` prints the version. Besides
+`/edit` and `--print-last-dir`, a few display settings can be forced for one run
+— handy on a terminal that misdetects graphics or color, or to try a language:
+
+| Option | Forces |
+|---|---|
+| `--graphics MODE` | Pixel graphics: `auto`, `off`, `kitty`, `sixel` or `iterm` |
+| `--truecolor` / `--no-truecolor` | 24-bit color on or off |
+| `--animations` / `--no-animations` | Animations on or off |
+| `-l`, `--language LANG` | UI language, by code (`de`, `ja`, `zh-Hans`, …) or name |
+| `--reshape-rtl` / `--no-reshape-rtl` | Reshaping of right-to-left text |
+
+These apply to this run only: `config.toml` keeps its own values. A setting you
+then change in **Settings** is saved as usual, since that is a deliberate
+choice. Options taking a value also accept `--option=VALUE`, and `--` ends the
+options (`rc /edit -- -odd-name.txt`). An unknown option or language is an
+error, and `rc` exits without starting.
+
 ### When a file operation is refused
 
 If the filesystem refuses a step because of **permissions**, the operation does

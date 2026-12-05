@@ -4,7 +4,10 @@
 //! hard — a missing or malformed file falls back to defaults so the app always
 //! starts.
 
+mod overrides;
 pub mod paths;
+
+pub use overrides::{CliOverrides, graphics_mode, set_cli_overrides};
 
 use serde::{Deserialize, Serialize};
 
@@ -518,6 +521,10 @@ pub struct Config {
     /// The internal editor's behaviour settings (its Options → General dialog).
     #[serde(default)]
     pub editor_options: EditorOptions,
+    /// Settings forced from the command line for this run, and the values they
+    /// replaced (never serialized; see [`overrides`]).
+    #[serde(skip)]
+    pub(crate) cli_overridden: Option<Box<overrides::Overridden>>,
 }
 
 impl Default for Config {
@@ -569,6 +576,7 @@ impl Default for Config {
             half_height: false,
             active_panel: 0,
             editor_options: EditorOptions::default(),
+            cli_overridden: None,
         }
     }
 }
@@ -596,13 +604,16 @@ impl Config {
         if cfg!(test) {
             return Config::default();
         }
-        let Some(path) = paths::config_file() else {
-            return Config::default();
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => toml::from_str(&text).unwrap_or_default(),
-            Err(_) => Config::default(),
+        let mut cfg: Config = paths::config_file()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|text| toml::from_str(&text).unwrap_or_default())
+            .unwrap_or_default();
+        // Settings forced on the command line (`--language`, `--graphics`, …)
+        // apply to this run only; `save` writes the file's values back.
+        if let Some(o) = overrides::cli_overrides() {
+            cfg.apply_cli_overrides(o);
         }
+        cfg
     }
 
     /// Persist the config to disk. Returns an error string on failure.
@@ -618,7 +629,9 @@ impl Config {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let text = toml::to_string_pretty(self).map_err(|e| e.to_string())?;
+        // Command-line overrides are for this run only: write the file's own
+        // values back in their place.
+        let text = toml::to_string_pretty(&*self.for_disk()).map_err(|e| e.to_string())?;
         std::fs::write(&path, text).map_err(|e| e.to_string())
     }
 
