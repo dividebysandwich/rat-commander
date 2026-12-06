@@ -157,6 +157,7 @@ pub enum Dialog {
 }
 
 /// What the app should do after a dialog handles a key.
+#[allow(clippy::large_enum_variant)]
 pub enum DialogResult {
     /// Key consumed; keep the dialog open.
     None,
@@ -479,6 +480,9 @@ pub struct SettingsValues {
     /// Command-line history entries to keep; `None` when the field didn't hold
     /// a number, which leaves the current size alone.
     pub command_history_max: Option<usize>,
+    /// Console scrollback lines for shells started from now on; `None` when the
+    /// field didn't hold a number, which leaves the current setting alone.
+    pub shell_scrollback: Option<usize>,
     // -- Confirmations --
     pub confirm_delete: bool,
     pub confirm_overwrite: bool,

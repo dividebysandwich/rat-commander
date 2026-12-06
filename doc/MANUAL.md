@@ -50,6 +50,17 @@ to step back). Colours and cursor motion render faithfully, so it reads like the
 real terminal it is. (Interactive programs and Ctrl-C act on the shell while
 you're in it via `Ctrl-O`.)
 
+**Scrolling back.** The console keeps the last **2000 lines** that scrolled off
+its top (the **Console scrollback lines** setting, below; `0` turns it off). While
+the backdrop shows, roll the **mouse wheel** over it (three lines a notch) or press
+`Shift-PgUp` / `Shift-PgDn` (a page) to look back through the output; a small
+`↑N` mark in the corner says how many lines back you are. New output doesn't drag
+the view along. Running a command, pressing `Ctrl-O`, or scrolling down to the
+bottom returns to the live screen. While both panels cover the backdrop,
+`Shift-PgUp` / `Shift-PgDn` stay the plain page keys. A full-screen program (an
+editor, `top`) has no history to scroll. The setting applies to shells started
+after you change it.
+
 **On a remote panel.** When the active panel is on an **SFTP or SCP** connection,
 the command line and `Ctrl-O` run a shell on the **remote host** instead — over
 the *same* SSH connection the file transfers use (no second login). It is its own
@@ -175,6 +186,10 @@ A quick **Alt** + digit does the same.
 - `Ctrl-O` — Step into the persistent shell full-screen and back (press again to
   return). It is the **same session** the command line runs in — see *The
   console* above
+- `Shift-PgUp` / `Shift-PgDn` — With a panel hidden or in half-height mode,
+  scroll the **console** behind the panels back through its history (and forward
+  again); the mouse wheel over the console does the same — see *The console →
+  Scrolling back*
 - `Ctrl-P` — Open the **Command palette** (fuzzy search over every action,
   setting, bookmark and open connection — see *The command palette* below)
 - `Alt-←` / `Alt-→` (or Midnight-Commander's `Alt-y` / `Alt-u`) — Go **back** /
@@ -3375,8 +3390,12 @@ follows the focus as you move, so tabbing through a tab reads you its options.
   *Confirmations* and *Deleting and the trash*).
 - **Language** — the UI **Language** and **Reshape RTL text** (see *Language*).
 - **Terminal** — the **Graphics** mode (see *Terminal graphics* below),
-  **Truecolor (gradients)**, and **Strip trailing spaces on copy** (see
-  *Selecting with the mouse, without the trailing spaces*).
+  **Truecolor (gradients)**, **Strip trailing spaces on copy** (see
+  *Selecting with the mouse, without the trailing spaces*), and the **Console
+  scrollback lines** (`shell_scrollback`, default `2000`; `0` turns it off), how
+  much of the console's output is kept for scrolling back (see *The console →
+  Scrolling back*). It applies to shells started afterwards, and a full buffer of
+  2000 lines takes roughly 5 MB at 80 columns, 13 MB at 200.
 
 Most of the switches are also in the command palette (`Ctrl-P`), which flips
 one without opening the dialog.

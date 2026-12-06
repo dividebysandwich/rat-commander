@@ -91,7 +91,7 @@ impl AppState {
             panel_hidden: restored_hidden,
             half_height: restored_half,
             // Sized to a sane default; resized to the backdrop area on each draw.
-            console: crate::console::Console::new(24, 80),
+            console: crate::console::Console::new(24, 80, config.shell_scrollback),
             cmd,
             dialog: None,
             viewer: None,

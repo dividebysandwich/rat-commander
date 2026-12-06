@@ -372,6 +372,7 @@ also has a Midnight-Commander-style alias: press **Esc** then a digit — `Esc 1
 | `Ctrl-U` | Swap the two panels |
 | `Ctrl-F1` / `Ctrl-F2` | Hide / show the left / right panel (reveals the console) |
 | `Ctrl-F4` | Toggle half-height panels (reveals the console below) |
+| `Shift-PgUp` / `Shift-PgDn` | Scroll the console back / forward (with a panel hidden or half-height); the mouse wheel over it works too |
 | `Ctrl-F5` | Show / hide the command prompt (hidden: typing starts a quick search) |
 | `Alt-F1` / `Alt-F2` | Drive / volume / connection picker (left / right panel) |
 

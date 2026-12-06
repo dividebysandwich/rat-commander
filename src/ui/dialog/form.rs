@@ -97,7 +97,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
         tab: SettingsTab::Terminal,
         title: "Terminal",
-        groups: &[("Capabilities", 2, 1), ("Mouse selection", 1, 1)],
+        groups: &[("Capabilities", 2, 1), ("Mouse selection", 1, 1), ("Console", 1, 1)],
     },
 ];
 
@@ -230,6 +230,11 @@ const SETTINGS_HELP: &[(&str, &str)] = &[
         "Command history size (0 = off)",
         "How many command lines are remembered across sessions, recalled with Alt-P, Alt-N \
          and Alt-H. 0 turns the history off; lowering it drops the oldest at once.",
+    ),
+    (
+        "Console scrollback lines (0 = off)",
+        "How many lines of console output are kept for scrolling back with the mouse wheel or \
+         Shift-PageUp and Shift-PageDown. 0 turns it off. Applies to shells started afterwards.",
     ),
     ("Confirm delete", "Ask before F8 deletes the selection or moves it to the trash."),
     (
@@ -747,6 +752,8 @@ impl FormDialog {
             Field::check("Truecolor (gradients)", truecolor),
             // --- Mouse selection ---
             Field::check("Strip trailing spaces on copy", cfg.strip_trailing_spaces),
+            // --- Console ---
+            Field::text("Console scrollback lines (0 = off)", cfg.shell_scrollback.to_string()),
         ]);
         let mut dlg = FormDialog::from_form("Settings", form, FormPurpose::Settings);
         dlg.show_page(0);
@@ -1168,6 +1175,7 @@ impl FormDialog {
             shell: text("Shell (blank = auto-detect)").trim().to_string(),
             // Unreadable input keeps the current size rather than guessing one.
             command_history_max: text("Command history size (0 = off)").trim().parse().ok(),
+            shell_scrollback: text("Console scrollback lines (0 = off)").trim().parse().ok(),
             confirm_delete: on("Confirm delete"),
             confirm_overwrite: on("Confirm overwrite"),
             confirm_execute: on("Confirm execute"),

@@ -134,6 +134,7 @@ rtl = true
 "3D view: show filesystem activity" = "نمای سه‌بعدی: نمایش فعالیت سامانهٔ پرونده"
 "Shell (blank = auto-detect)" = "پوسته (خالی = تشخیص خودکار)"
 "Command history size (0 = off)" = "اندازهٔ تاریخچهٔ فرمان‌ها (0 = خاموش)"
+"Console scrollback lines (0 = off)" = "تعداد خطوط تاریخچهٔ کنسول (0 = خاموش)"
 
 # Settings: the description of the focused setting, tab row, OK and Cancel
 "The color theme of the whole interface. Moving through the list previews each one live; Options → Edit themes… changes them or adds your own." = "پوستهٔ رنگی کل رابط. با حرکت در فهرست، هر پوسته زنده پیش‌نمایش می‌شود؛ با گزینه‌ها → ویرایش پوسته‌ها… می‌توانید آن‌ها را تغییر دهید یا پوستهٔ خودتان را بیفزایید."
@@ -155,6 +156,7 @@ rtl = true
 "Show the shell command line below the panels. Without it, typing a letter starts a quick search in the active panel. Ctrl-F5 switches it too." = "خط فرمان پوسته را زیر پنل‌ها نشان می‌دهد. بدون آن، تایپ یک حرف جستجوی سریع را در پنل فعال آغاز می‌کند. کلید Ctrl-F5 هم آن را روشن و خاموش می‌کند."
 "The program the command line and Ctrl-O run, such as /bin/zsh or pwsh, without arguments. Blank uses $SHELL (on Windows, the shell rc was started from)." = "برنامه‌ای که خط فرمان و Ctrl-O بدون آرگومان اجرا می‌کنند، مانند /bin/zsh یا pwsh. اگر خالی باشد $SHELL به کار می‌رود (در Windows، پوسته‌ای که rc از آن اجرا شده است)."
 "How many command lines are remembered across sessions, recalled with Alt-P, Alt-N and Alt-H. 0 turns the history off; lowering it drops the oldest at once." = "تعداد خطوط فرمانی که میان نشست‌ها به خاطر سپرده می‌شوند و با Alt-P، Alt-N و Alt-H فراخوانی می‌شوند. 0 تاریخچه را خاموش می‌کند؛ کاهش آن قدیمی‌ترین‌ها را فوراً حذف می‌کند."
+"How many lines of console output are kept for scrolling back with the mouse wheel or Shift-PageUp and Shift-PageDown. 0 turns it off. Applies to shells started afterwards." = "تعداد خطوط خروجی کنسول که برای بازگشت به عقب با چرخ ماوس یا Shift-PageUp و Shift-PageDown نگه داشته می‌شود. 0 آن را خاموش می‌کند. برای شل‌هایی که بعد از تغییر شروع می‌شوند اعمال می‌شود."
 "Ask before F8 deletes the selection or moves it to the trash." = "پیش از آنکه F8 موارد انتخاب‌شده را حذف کند یا به زباله‌دان منتقل کند، سؤال می‌کند."
 "Ask what to do when a copy or move meets a file that already exists. Off replaces it without asking." = "وقتی کپی یا انتقال به پرونده‌ای برمی‌خورد که از قبل وجود دارد، می‌پرسد چه کار شود. اگر خاموش باشد، بدون پرسش بازنویسی می‌شود."
 "Ask before Enter runs a program or opens a file in its default application." = "پیش از آنکه Enter برنامه‌ای را اجرا کند یا پرونده‌ای را در برنامهٔ پیش‌فرضش باز کند، سؤال می‌کند."

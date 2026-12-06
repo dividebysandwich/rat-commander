@@ -963,7 +963,7 @@ aNbaT1L+sT5Oo+M8cFWUAAAAB3JjLXRlc3QBAgMEBQY=\n\
         let ch = crate::vfs::remote::open_shell_channel(&handle, 24, 80).await.expect("shell");
 
         let (tx, _rx) = crate::util::async_bridge::channel();
-        let feed = crate::console::ConsoleFeed::new(24, 80);
+        let feed = crate::console::ConsoleFeed::new(24, 80, 0);
         let mut shell = RemoteShell::spawn(ch, feed.clone(), tx);
         assert!(shell.is_alive());
 

@@ -414,6 +414,22 @@ impl AppState {
             return Flow::Continue;
         }
 
+        // Shift-PageUp / Shift-PageDown scroll the console backdrop through its
+        // history while it shows (a panel hidden, or half-height). With the
+        // panels covering it they stay the plain page keys, as they always were.
+        if key.modifiers == KeyModifiers::SHIFT {
+            let back = match key.code {
+                KeyCode::PageUp => Some(true),
+                KeyCode::PageDown => Some(false),
+                _ => None,
+            };
+            if let Some(back) = back
+                && self.scroll_console_page(back)
+            {
+                return Flow::Continue;
+            }
+        }
+
         match key.code {
             // -- Panel visibility (Norton-Commander style) --
             // Ctrl-F1 / Ctrl-F2 hide the left / right panel; Ctrl-F4 toggles the

@@ -414,6 +414,9 @@ impl AppState {
                     cfg.command_history_max = max;
                     self.cmd.set_history_max(max);
                 }
+                if let Some(n) = v.shell_scrollback {
+                    cfg.shell_scrollback = n;
+                }
                 // Confirmations
                 cfg.confirm_delete = v.confirm_delete;
                 cfg.confirm_overwrite = v.confirm_overwrite;

@@ -434,6 +434,11 @@ pub struct Config {
     /// (`history` file next to this config). `0` disables it. (Missing from an
     /// old config → the struct default, `100`.)
     pub command_history_max: usize,
+    /// Lines of output history kept for the command-line console (the shell
+    /// behind the panels) so it can be scrolled back; `0` keeps none. Applies to
+    /// shells started after the change. (Missing from an old config → the struct
+    /// default, `2000`.)
+    pub shell_scrollback: usize,
     /// Which look the panel's 3D view draws. (Missing from an old config → the
     /// struct default, `Cubes`.) Must stay **above** `panels`: `Config::save`
     /// writes TOML, where a scalar key cannot follow an array of tables.
@@ -555,6 +560,7 @@ impl Default for Config {
             strip_trailing_spaces: true,
             brief_columns: 2,
             command_history_max: 100,
+            shell_scrollback: 2000,
             space3d_style: Space3dStyle::default(),
             space3d_activity: true,
             details_activity: true,
@@ -1040,6 +1046,7 @@ mod tests {
         // unknown key (e.g. the removed `quick_search`) is ignored.
         let c: Config = toml::from_str("quick_search = true\nbrief_columns = 3\n").unwrap();
         assert_eq!(c.command_history_max, 100);
+        assert_eq!(c.shell_scrollback, 2000);
         assert_eq!(c.brief_columns, 3);
     }
 

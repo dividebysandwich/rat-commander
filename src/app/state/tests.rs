@@ -2035,6 +2035,64 @@ async fn wheel_pages_then_steps_at_the_listing_ends() {
 }
 
 #[tokio::test]
+async fn the_wheel_and_shift_page_keys_scroll_the_console_backdrop() {
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.init().await;
+    st.console = crate::console::Console::new(24, 80, 200);
+    for i in 0..100 {
+        st.console.feed(format!("line {i}\r\n").as_bytes());
+    }
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| crate::ui::draw(f, &mut st)).unwrap();
+    let shift = |code| KeyEvent::new(code, KeyModifiers::SHIFT);
+
+    // With both panels covering the backdrop, Shift-PageUp stays the page key.
+    st.handle_key(shift(KeyCode::PageUp)).await;
+    assert_eq!(st.console.scroll_offset(), 0, "a covered backdrop is left alone");
+
+    // Hide the left panel: its half is backdrop now.
+    st.panel_hidden[0] = true;
+    term.draw(|f| crate::ui::draw(f, &mut st)).unwrap();
+    st.handle_key(shift(KeyCode::PageUp)).await;
+    let page = st.console.scroll_offset();
+    assert!(page > 1, "Shift-PageUp scrolls back a page, got {page}");
+    st.handle_key(shift(KeyCode::PageUp)).await;
+    assert_eq!(st.console.scroll_offset(), 2 * page);
+    st.handle_key(shift(KeyCode::PageDown)).await;
+    st.handle_key(shift(KeyCode::PageDown)).await;
+    assert_eq!(st.console.scroll_offset(), 0, "Shift-PageDown returns to live");
+
+    // The wheel over the exposed backdrop (the hidden left half) scrolls it, three
+    // lines a notch, and never past live.
+    let wheel = |down: bool| MouseEvent {
+        kind: if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp },
+        column: 2,
+        row: 5,
+        modifiers: KeyModifiers::NONE,
+    };
+    st.handle_mouse(wheel(false)).await;
+    assert_eq!(st.console.scroll_offset(), 3);
+    st.handle_mouse(wheel(false)).await;
+    assert_eq!(st.console.scroll_offset(), 6);
+    st.handle_mouse(wheel(true)).await;
+    st.handle_mouse(wheel(true)).await;
+    st.handle_mouse(wheel(true)).await;
+    assert_eq!(st.console.scroll_offset(), 0, "the wheel stops at the live screen");
+
+    // Once panels cover it again, coming forward still works so live is reachable.
+    st.console.scroll_by(10);
+    st.panel_hidden = [false, false];
+    term.draw(|f| crate::ui::draw(f, &mut st)).unwrap();
+    st.handle_key(shift(KeyCode::PageUp)).await;
+    assert_eq!(st.console.scroll_offset(), 10, "going back needs the backdrop showing");
+    st.handle_key(shift(KeyCode::PageDown)).await;
+    assert_eq!(st.console.scroll_offset(), 0, "coming forward always works");
+}
+
+#[tokio::test]
 async fn mouse_click_on_menu_bar_opens_menu() {
     let (tx, _rx) = async_bridge::channel();
     let mut st = AppState::new(tx);

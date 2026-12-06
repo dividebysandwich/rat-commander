@@ -1264,6 +1264,16 @@ fn settings_dialog_renders_the_tab_strip_and_only_the_active_page() {
 }
 
 #[test]
+fn the_terminal_tab_holds_the_console_scrollback_setting() {
+    let cfg = crate::config::Config::default();
+    let mut d = FormDialog::settings(&cfg, true).on_tab(SettingsTab::Terminal);
+    let s = render_form(&mut d);
+    assert!(s.contains("Console scrollback lines (0 = off)"));
+    assert!(s.contains("2000"), "it shows the default size");
+    assert!(!s.contains("Command history size"), "and not the Programs fields");
+}
+
+#[test]
 fn form_ok_button_click_submits_over_a_focused_choice_field() {
     use ratatui::layout::Rect;
     let cfg = crate::config::Config::default();
@@ -1894,6 +1904,7 @@ fn the_settings_form_round_trips_every_value() {
         command_prompt: !d.command_prompt,
         shell: "/bin/fish".into(),
         command_history_max: 250,
+        shell_scrollback: 3000,
         confirm_delete: !d.confirm_delete,
         confirm_overwrite: !d.confirm_overwrite,
         confirm_execute: !d.confirm_execute,
@@ -1931,6 +1942,7 @@ fn the_settings_form_round_trips_every_value() {
             assert_eq!(v.command_prompt, cfg.command_prompt);
             assert_eq!(v.shell, "/bin/fish");
             assert_eq!(v.command_history_max, Some(250));
+            assert_eq!(v.shell_scrollback, Some(3000));
             assert_eq!(v.confirm_delete, cfg.confirm_delete);
             assert_eq!(v.confirm_overwrite, cfg.confirm_overwrite);
             assert_eq!(v.confirm_execute, cfg.confirm_execute);

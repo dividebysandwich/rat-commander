@@ -134,6 +134,7 @@ rtl = true
 "3D view: show filesystem activity" = "العرض ثلاثي الأبعاد: إظهار نشاط نظام الملفات"
 "Shell (blank = auto-detect)" = "الصدفة (فارغ = اكتشاف تلقائي)"
 "Command history size (0 = off)" = "حجم سجل الأوامر (0 = إيقاف)"
+"Console scrollback lines (0 = off)" = "أسطر سجل الطرفية (0 = إيقاف)"
 
 # Settings: the description of the focused setting, tab row, OK and Cancel
 "The color theme of the whole interface. Moving through the list previews each one live; Options → Edit themes… changes them or adds your own." = "سمة الألوان للواجهة كلها. التنقل في القائمة يعاين كل سمة مباشرةً، ومن خيارات → تحرير السمات… يمكنك تعديلها أو إضافة سماتك الخاصة."
@@ -155,6 +156,7 @@ rtl = true
 "Show the shell command line below the panels. Without it, typing a letter starts a quick search in the active panel. Ctrl-F5 switches it too." = "عرض سطر أوامر الصدفة أسفل اللوحات. بدونه تبدأ كتابة أي حرف بحثًا سريعًا في اللوحة النشطة. ويبدّله Ctrl-F5 أيضًا."
 "The program the command line and Ctrl-O run, such as /bin/zsh or pwsh, without arguments. Blank uses $SHELL (on Windows, the shell rc was started from)." = "البرنامج الذي يشغّله سطر الأوامر والمفتاح Ctrl-O بلا وسائط، مثل /bin/zsh أو pwsh. عند تركه فارغًا يُستخدم $SHELL، وعلى Windows تُستخدم الصدفة التي شُغّل منها rc."
 "How many command lines are remembered across sessions, recalled with Alt-P, Alt-N and Alt-H. 0 turns the history off; lowering it drops the oldest at once." = "عدد أسطر الأوامر المحفوظة بين الجلسات، وتُستدعى بـ Alt-P و Alt-N و Alt-H. القيمة 0 توقف السجل، وخفضها يحذف الأقدم فورًا."
+"How many lines of console output are kept for scrolling back with the mouse wheel or Shift-PageUp and Shift-PageDown. 0 turns it off. Applies to shells started afterwards." = "عدد أسطر مخرجات الطرفية المحفوظة للتمرير إلى الخلف بعجلة الماوس أو Shift-PageUp وShift-PageDown. القيمة 0 توقف ذلك. تُطبَّق على الجلسات التي تبدأ بعد التغيير."
 "Ask before F8 deletes the selection or moves it to the trash." = "السؤال قبل أن يحذف F8 التحديد أو ينقله إلى سلة المهملات."
 "Ask what to do when a copy or move meets a file that already exists. Off replaces it without asking." = "السؤال عمّا يجب فعله عندما يصادف النسخ أو النقل ملفًا موجودًا مسبقًا. عند إيقافه يُستبدل الملف دون سؤال."
 "Ask before Enter runs a program or opens a file in its default application." = "السؤال قبل أن يشغّل Enter برنامجًا أو يفتح ملفًا في تطبيقه الافتراضي."
