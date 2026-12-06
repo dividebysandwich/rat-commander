@@ -62,7 +62,7 @@ impl AppState {
         // the connect below runs inline (it blocks the render loop), so there is
         // no way to ask mid-flight. Collect it first and come back here.
         if creds.key_passphrase.is_empty()
-            && let Some(name) = crate::vfs::remote::auth::first_encrypted_key(&creds)
+            && let Some(name) = crate::vfs::remote::auth::passphrase_key_needed(&creds).await
         {
             self.pending_connect = Some((side, creds));
             self.dialog = Some(Dialog::Input(InputDialog::password(

@@ -2137,8 +2137,13 @@ first method the server accepts:
 This means a server with `PasswordAuthentication no` — the default on most cloud
 images — connects normally. If a chosen key is **encrypted**, a passphrase prompt
 appears *before* the connection is attempted; the passphrase is used for that one
-attempt and never stored. When nothing works, the error names each method that
-was tried, so you can tell "wrong key" from "wrong password".
+attempt and never stored. There is no prompt when the ssh-agent already holds that
+key (it is matched by its public key, read from the key file or its `.pub` file),
+since the agent signs without the passphrase; the prompt still appears if the key
+is not in the agent, if there is no agent, or if `IdentitiesOnly` in
+`~/.ssh/config` rules the agent out for that host. When nothing works, the error
+names each method that was tried, so you can tell "wrong key" from "wrong
+password".
 
 SSH host keys are checked against `~/.ssh/known_hosts`: a matching key connects,
 an **unknown** host is trusted and **recorded** on first use, and a **changed**
