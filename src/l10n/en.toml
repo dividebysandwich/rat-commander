@@ -72,6 +72,9 @@ code = "en"
 "S&wap panels" = "S&wap panels"
 "&Re-read directories" = "&Re-read directories"
 "&Toggle split V/H" = "&Toggle split V/H"
+"Hide/show left panel" = "Hide/show left panel"
+"Hide/show right panel" = "Hide/show right panel"
+"Half-height panels" = "Half-height panels"
 
 # -- Options menu --
 "&Settings..." = "&Settings..."

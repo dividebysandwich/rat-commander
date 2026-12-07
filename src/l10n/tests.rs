@@ -144,6 +144,9 @@ fn menu_accelerators_are_unique_per_menu_in_every_language() {
             "S&wap panels",
             "&Re-read directories",
             "&Toggle split V/H",
+            "Hide/show left panel",
+            "Hide/show right panel",
+            "Half-height panels",
         ],
         &["&Settings...", "&Edit themes...", "Edit e&xtensions...", "Edit &menu file..."],
         &[

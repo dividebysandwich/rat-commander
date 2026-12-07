@@ -3966,6 +3966,63 @@ async fn ctrl_p_opens_command_palette_and_runs_a_command() {
     assert!(st.dialog.is_none(), "Esc closes the palette");
 }
 
+/// Hiding a panel and half-height mode are reachable without their key chords
+/// (which a desktop may grab): the menu and the palette run the same code.
+#[tokio::test]
+async fn menu_actions_hide_panels_and_toggle_half_height() {
+    use crate::ui::menu::MenuAction;
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.init().await;
+    st.panel_hidden = [false, false];
+    st.half_height = false;
+    st.active = 0;
+
+    // Hiding the active panel moves focus to the visible one, exactly as Ctrl-F1.
+    st.run_menu_action(MenuAction::TogglePanelHidden(0)).await;
+    assert_eq!(st.panel_hidden, [true, false]);
+    assert_eq!(st.active, 1, "focus follows to the still-visible panel");
+    // Both may be hidden; showing one again brings it back.
+    st.run_menu_action(MenuAction::TogglePanelHidden(1)).await;
+    assert_eq!(st.panel_hidden, [true, true]);
+    st.run_menu_action(MenuAction::TogglePanelHidden(0)).await;
+    st.run_menu_action(MenuAction::TogglePanelHidden(1)).await;
+    assert_eq!(st.panel_hidden, [false, false]);
+
+    st.run_menu_action(MenuAction::ToggleHalfHeight).await;
+    assert!(st.half_height);
+    st.run_menu_action(MenuAction::ToggleHalfHeight).await;
+    assert!(!st.half_height);
+
+    // The key chords still do the same thing.
+    let ctrl = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
+    st.handle_key(ctrl(KeyCode::F(2))).await;
+    assert_eq!(st.panel_hidden, [false, true]);
+    st.handle_key(ctrl(KeyCode::F(4))).await;
+    assert!(st.half_height);
+}
+
+#[tokio::test]
+async fn the_command_palette_lists_panel_visibility_actions() {
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.init().await;
+    st.panel_hidden = [false, false];
+    st.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)).await;
+    for c in "half-height".chars() {
+        st.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).await;
+    }
+    st.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)).await;
+    assert!(st.half_height, "the palette entry toggled half-height");
+
+    st.handle_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)).await;
+    for c in "hide/show left".chars() {
+        st.handle_key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)).await;
+    }
+    st.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)).await;
+    assert_eq!(st.panel_hidden, [true, false], "the palette entry hid the left panel");
+}
+
 #[tokio::test]
 async fn directory_history_filter_and_hotlist() {
     let nanos =

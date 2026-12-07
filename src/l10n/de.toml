@@ -132,6 +132,9 @@ code = "de"
 "S&wap panels" = "Panels &tauschen"
 "&Re-read directories" = "Verzeichnisse &neu einlesen"
 "&Toggle split V/H" = "Teilung &umschalten V/H"
+"Hide/show left panel" = "Linkes Panel aus-/einblenden"
+"Hide/show right panel" = "Rechtes Panel aus-/einblenden"
+"Half-height panels" = "Panels halber Höhe"
 
 # -- Optionen-Menü --
 "&Settings..." = "&Einstellungen..."

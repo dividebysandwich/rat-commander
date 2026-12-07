@@ -63,6 +63,9 @@ code = "nl"
 "S&wap panels" = "Panelen omwisselen (&W)"
 "&Re-read directories" = "Mappen opnieuw inlezen (&R)"
 "&Toggle split V/H" = "Splitsing wisselen V/H (&T)"
+"Hide/show left panel" = "Linkerpaneel verbergen/tonen"
+"Hide/show right panel" = "Rechterpaneel verbergen/tonen"
+"Half-height panels" = "Panelen van halve hoogte"
 
 # -- Options menu --
 "&Settings..." = "Instellingen… (&S)"

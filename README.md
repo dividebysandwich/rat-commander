@@ -370,8 +370,8 @@ also has a Midnight-Commander-style alias: press **Esc** then a digit — `Esc 1
 | `Ctrl-E` | Toggle reverse sort order |
 | `Ctrl-X` | Toggle vertical / horizontal split |
 | `Ctrl-U` | Swap the two panels |
-| `Ctrl-F1` / `Ctrl-F2` | Hide / show the left / right panel (reveals the console) |
-| `Ctrl-F4` | Toggle half-height panels (reveals the console below) |
+| `Ctrl-F1` / `Ctrl-F2` | Hide / show the left / right panel (reveals the console); also in the Command menu and the command palette |
+| `Ctrl-F4` | Toggle half-height panels (reveals the console below); also in the Command menu and the command palette |
 | `Ctrl-F5` | Show / hide the command prompt (hidden: typing starts a quick search) |
 | `Alt-F1` / `Alt-F2` | Drive / volume / connection picker (left / right panel) |
 

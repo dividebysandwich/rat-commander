@@ -105,6 +105,10 @@ pub enum MenuAction {
     /// Show or hide a panel's dotfiles and dot-directories (Alt-.).
     ToggleHidden(usize),
     SwapPanels,
+    /// Hide or show a panel (`Ctrl-F1` / `Ctrl-F2`), exposing the console.
+    TogglePanelHidden(usize),
+    /// Toggle half-height panels (`Ctrl-F4`), exposing the console below.
+    ToggleHalfHeight,
     Refresh,
     ToggleSplit,
     FindFile,
@@ -316,6 +320,11 @@ impl MenuBarState {
             item("S&wap panels", MenuAction::SwapPanels),
             item("&Re-read directories", MenuAction::Refresh),
             item("&Toggle split V/H", MenuAction::ToggleSplit),
+            // No accelerator letters: this menu has almost none left, and the
+            // command palette is the quick way to these.
+            item_key("Hide/show left panel", "Ctrl-F1", MenuAction::TogglePanelHidden(0)),
+            item_key("Hide/show right panel", "Ctrl-F2", MenuAction::TogglePanelHidden(1)),
+            item_key("Half-height panels", "Ctrl-F4", MenuAction::ToggleHalfHeight),
         ]);
         let command = Menu { items: command_items };
 
@@ -529,6 +538,24 @@ mod tests {
         // 'g' belongs to the Git submenu, so "Select group" moved to 'o'.
         assert!(matches!(hk('g'), Some(MenuAction::GitMenu)));
         assert!(matches!(hk('o'), Some(MenuAction::SelectGroup)));
+    }
+
+    #[test]
+    fn the_command_menu_offers_panel_visibility_with_its_chords() {
+        let m = MenuBarState::new(2, &[], [false, false]);
+        let items = &m.menus()[2].items;
+        let shortcut = |want: fn(MenuAction) -> bool| {
+            items.iter().find(|it| want(it.action)).map(|it| it.shortcut)
+        };
+        assert_eq!(
+            shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(0))),
+            Some("Ctrl-F1")
+        );
+        assert_eq!(
+            shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(1))),
+            Some("Ctrl-F2")
+        );
+        assert_eq!(shortcut(|a| matches!(a, MenuAction::ToggleHalfHeight)), Some("Ctrl-F4"));
     }
 
     #[test]

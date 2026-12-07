@@ -306,6 +306,8 @@ impl AppState {
             MenuAction::SwapPanels => self.panels.swap(0, 1),
             MenuAction::Refresh => self.reload_all().await,
             MenuAction::ToggleSplit => self.split = self.split.toggle(),
+            MenuAction::TogglePanelHidden(side) => self.toggle_panel_hidden(side),
+            MenuAction::ToggleHalfHeight => self.toggle_half_height(),
             MenuAction::FindFile => self.open_find_dialog(),
             MenuAction::PanelizeCommand => self.open_panelize_dialog(),
             MenuAction::FindDuplicates => {
@@ -422,7 +424,7 @@ impl AppState {
             // collides with the cursor-position report and is swallowed.)
             KeyCode::F(1) if ctrl => self.toggle_panel_hidden(0),
             KeyCode::F(2) if ctrl => self.toggle_panel_hidden(1),
-            KeyCode::F(4) if ctrl => self.half_height = !self.half_height,
+            KeyCode::F(4) if ctrl => self.toggle_half_height(),
             // Ctrl-F5 shows/hides the command line itself (Midnight Commander
             // has this only as its Layout → "Command prompt" checkbox, with no
             // key of its own, so it joins the Ctrl-F visibility family here).
@@ -736,6 +738,12 @@ impl AppState {
         if !dlg.is_empty() {
             self.dialog = Some(Dialog::ShellHistory(dlg));
         }
+    }
+
+    /// Toggle half-height panels (Ctrl-F4): the panels shrink to the top half of
+    /// the body, exposing the console beneath them.
+    fn toggle_half_height(&mut self) {
+        self.half_height = !self.half_height;
     }
 
     /// Toggle the visibility of panel `side` (Ctrl-F1 / Ctrl-F2). When the panel

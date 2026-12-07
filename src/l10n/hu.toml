@@ -63,6 +63,9 @@ code = "hu"
 "S&wap panels" = "Panelek felcserélése (&W)"
 "&Re-read directories" = "Mappák újraolvasása (&R)"
 "&Toggle split V/H" = "Felosztás váltása F/V (&T)"
+"Hide/show left panel" = "Bal panel elrejtése/megjelenítése"
+"Hide/show right panel" = "Jobb panel elrejtése/megjelenítése"
+"Half-height panels" = "Fél magasságú panelek"
 
 # -- Options menu --
 "&Settings..." = "Beállítások… (&S)"

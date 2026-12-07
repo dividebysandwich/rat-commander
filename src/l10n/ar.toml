@@ -67,6 +67,9 @@ rtl = true
 "S&wap panels" = "تبديل اللوحات (&W)"
 "&Re-read directories" = "إعادة قراءة المجلدات (&R)"
 "&Toggle split V/H" = "تبديل التقسيم ع/أ (&T)"
+"Hide/show left panel" = "إخفاء/إظهار اللوحة اليسرى"
+"Hide/show right panel" = "إخفاء/إظهار اللوحة اليمنى"
+"Half-height panels" = "لوحات بنصف الارتفاع"
 
 # -- Options menu --
 "&Settings..." = "الإعدادات… (&S)"

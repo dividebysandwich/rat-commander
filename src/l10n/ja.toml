@@ -63,6 +63,9 @@ code = "ja"
 "S&wap panels" = "パネルを入れ替え(&W)"
 "&Re-read directories" = "フォルダを再読み込み(&R)"
 "&Toggle split V/H" = "分割を切替 縦/横(&T)"
+"Hide/show left panel" = "左パネルの表示/非表示"
+"Hide/show right panel" = "右パネルの表示/非表示"
+"Half-height panels" = "パネルを半分の高さにする"
 
 # -- Options menu --
 "&Settings..." = "設定…(&S)"

@@ -63,6 +63,9 @@ code = "pt"
 "S&wap panels" = "Trocar os painéis (&W)"
 "&Re-read directories" = "Reler as pastas (&R)"
 "&Toggle split V/H" = "Alternar divisão V/H (&T)"
+"Hide/show left panel" = "Ocultar/mostrar painel esquerdo"
+"Hide/show right panel" = "Ocultar/mostrar painel direito"
+"Half-height panels" = "Painéis de meia altura"
 
 # -- Options menu --
 "&Settings..." = "Configurações… (&S)"

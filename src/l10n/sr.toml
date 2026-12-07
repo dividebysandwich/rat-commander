@@ -63,6 +63,9 @@ code = "sr"
 "S&wap panels" = "Zameni panele (&W)"
 "&Re-read directories" = "Ponovo učitaj fascikle (&R)"
 "&Toggle split V/H" = "Promeni podelu V/H (&T)"
+"Hide/show left panel" = "Sakrij/prikaži levi panel"
+"Hide/show right panel" = "Sakrij/prikaži desni panel"
+"Half-height panels" = "Paneli polovične visine"
 
 # -- Options menu --
 "&Settings..." = "Podešavanja… (&S)"

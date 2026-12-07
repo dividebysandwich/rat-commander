@@ -63,6 +63,9 @@ code = "sk"
 "S&wap panels" = "Prehodiť panely (&W)"
 "&Re-read directories" = "Znovu načítať priečinky (&R)"
 "&Toggle split V/H" = "Prepnúť rozdelenie V/H (&T)"
+"Hide/show left panel" = "Skryť/zobraziť ľavý panel"
+"Hide/show right panel" = "Skryť/zobraziť pravý panel"
+"Half-height panels" = "Panely polovičnej výšky"
 
 # -- Options menu --
 "&Settings..." = "Nastavenia… (&S)"

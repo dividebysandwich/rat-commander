@@ -63,6 +63,9 @@ code = "hi"
 "S&wap panels" = "पैनल बदलें (&W)"
 "&Re-read directories" = "फ़ोल्डर पुनः पढ़ें (&R)"
 "&Toggle split V/H" = "विभाजन बदलें ल/क्षि (&T)"
+"Hide/show left panel" = "बायाँ पैनल छिपाएँ/दिखाएँ"
+"Hide/show right panel" = "दायाँ पैनल छिपाएँ/दिखाएँ"
+"Half-height panels" = "आधी ऊँचाई वाले पैनल"
 
 # -- Options menu --
 "&Settings..." = "सेटिंग्स… (&S)"

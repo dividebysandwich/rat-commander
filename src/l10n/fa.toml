@@ -67,6 +67,9 @@ rtl = true
 "S&wap panels" = "جابجایی پنل‌ها (&W)"
 "&Re-read directories" = "بازخوانی پوشه‌ها (&R)"
 "&Toggle split V/H" = "تغییر تقسیم ع/ا (&T)"
+"Hide/show left panel" = "پنهان/نمایش پنل چپ"
+"Hide/show right panel" = "پنهان/نمایش پنل راست"
+"Half-height panels" = "پنل‌های نیم‌ارتفاع"
 
 # -- Options menu --
 "&Settings..." = "تنظیمات… (&S)"

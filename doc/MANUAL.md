@@ -45,7 +45,9 @@ panel automatically).
 Running a command does **not** interrupt the file manager — there's no "press a
 key to continue". The output lands on the console behind the panels; to watch
 it, hide a panel with `Ctrl-F1` / `Ctrl-F2`, shrink both with `Ctrl-F4`
-(half-height), or press `Ctrl-O` to step into the shell full-screen (and again
+(half-height) — or use the same actions from the **Command** menu or the command
+palette (`Ctrl-P`), for terminals or desktops that take those chords for
+themselves (KDE, for one, uses `Ctrl-F1`…`F4` to switch desktops) — or press `Ctrl-O` to step into the shell full-screen (and again
 to step back). Colours and cursor motion render faithfully, so it reads like the
 real terminal it is. (Interactive programs and Ctrl-C act on the shell while
 you're in it via `Ctrl-O`.)
@@ -215,9 +217,11 @@ A quick **Alt** + digit does the same.
 - `Ctrl-F1` / `Ctrl-F2` — Hide (and show again) the left / right panel,
   Norton-Commander style. Each panel keeps its own half; hiding one exposes the
   **console** underneath (see below), and both may be hidden at once. The menu
-  bar and F-key bar always stay on screen
+  bar and F-key bar always stay on screen. Also in the **Command** menu
+  ("Hide/show left panel", "Hide/show right panel") and the command palette
 - `Ctrl-F4` — Toggle **half-height** panels: both panels shrink to the top half
-  of the screen, exposing the console beneath them
+  of the screen, exposing the console beneath them. Also in the **Command** menu
+  and the command palette ("Half-height panels")
 - `Ctrl-F5` — Show / hide the **command prompt** below the panels. With it hidden
   the panels take over its row, and typing any printable character starts a quick
   search instead of entering text — see *Working without the command prompt* below
