@@ -10,7 +10,7 @@ use crate::ops::progress::TaskId;
 
 /// One button in a [`ConfirmDialog`]. A `None` action simply cancels.
 pub(crate) struct ConfirmButton {
-    label: String,
+    pub(crate) label: String,
     action: Option<Submit>,
 }
 
@@ -317,18 +317,24 @@ impl ConfirmDialog {
         let target = crate::flash::FlashTarget::from_device(d);
         let flash = ("Flash image", Some(Submit::FlashBrowse(target.clone())));
         let create = ("Create image", Some(Submit::ImageBrowse(target)));
-        let mut m = match d.mountpoint.as_deref() {
-            Some(mp) => Self::from_buttons(
+        // Something in use (mounted, swap, RAID/LVM/LUKS) is never offered for
+        // formatting or flashing: writing under a live filesystem corrupts it.
+        let mut m = match (d.mountpoint.as_deref(), &d.in_use) {
+            (Some(mp), _) => Self::from_buttons(
                 "Device",
                 format!("{}  ({})  mounted at {mp}", d.name, d.dev),
                 vec![
                     ("Unmount", Some(Submit::AskUnmount(mp.to_string()))),
-                    flash,
                     create,
                     ("Cancel", None),
                 ],
             ),
-            None => Self::from_buttons(
+            (None, Some(why)) => Self::from_buttons(
+                "Device",
+                format!("{}  ({})  in use: {why}", d.name, d.dev),
+                vec![("Mount", Some(Submit::MountDevice(d.dev.clone()))), create, ("Cancel", None)],
+            ),
+            (None, None) => Self::from_buttons(
                 "Device",
                 format!("{}  ({})", d.name, d.dev),
                 vec![
@@ -352,11 +358,15 @@ impl ConfirmDialog {
             spec.image_name,
             human_size(spec.image_size),
         );
-        Self::from_buttons(
+        let mut d = Self::from_buttons(
             "Flash image",
             msg,
             vec![("Flash", Some(Submit::DoFlash(spec))), ("Cancel", None)],
-        )
+        );
+        // Erasing a device takes a deliberate choice: Cancel has the focus.
+        d.danger = true;
+        d.focus = 1;
+        d
     }
 
     /// Loud red warning before flashing a *non-removable* device (likely a fixed
@@ -450,14 +460,18 @@ impl ConfirmDialog {
     }
 
     /// Final (destructive) confirmation before formatting a device.
-    pub fn format(spec: crate::mount::FormatSpec) -> Self {
-        let msg =
-            format!("ERASE ALL DATA on {} and create a {} filesystem?", spec.dev, spec.fs.label());
-        Self::from_buttons(
+    /// `about` describes the device (model, size, what is on it now), so the
+    /// one about to be erased can be recognised.
+    pub fn format(spec: crate::mount::FormatSpec, about: &str) -> Self {
+        let msg = format!("ERASE ALL DATA on {about} and create a {} filesystem?", spec.fs.label());
+        let mut d = Self::from_buttons(
             "Format",
             msg,
             vec![("Format", Some(Submit::DoFormat(spec))), ("Cancel", None)],
-        )
+        );
+        d.danger = true;
+        d.focus = 1;
+        d
     }
 
     /// Confirm permanently disconnecting a remote session.
@@ -654,6 +668,7 @@ impl ConfirmDialog {
             KeyCode::Enter => self.activate(self.focus),
             KeyCode::Char(c) => {
                 let c = c.to_ascii_lowercase();
+                let n_alias = c == 'n' && self.buttons.len() >= 2;
                 // y/n alias the first two buttons; otherwise match a button's
                 // leading letter (S)ave / (D)iscard / (C)ancel / (K)ill / (N)o.
                 let idx = if c == 'y' {
@@ -666,6 +681,13 @@ impl ConfirmDialog {
                     })
                 };
                 match idx {
+                    // On a dangerous question a letter only moves to its button
+                    // (Enter then confirms), so a stray key cannot erase a disk;
+                    // backing out still works at once.
+                    Some(i) if self.danger && self.buttons[i].action.is_some() && !n_alias => {
+                        self.focus = i;
+                        DialogResult::None
+                    }
                     Some(i) => self.activate(i),
                     None => DialogResult::None,
                 }

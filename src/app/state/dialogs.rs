@@ -532,7 +532,15 @@ impl AppState {
             Submit::DoUnmount(mountpoint) => self.do_unmount(mountpoint).await,
             Submit::SyncPath(mountpoint) => self.do_sync(mountpoint).await,
             Submit::Format(spec) => {
-                self.dialog = Some(Dialog::Confirm(ConfirmDialog::format(spec)));
+                // Look the device up afresh: refuse one that is (now) in use,
+                // and name what is about to be erased.
+                let devices = crate::mount::list_block_devices(&crate::mount::list_mounts());
+                let device = devices.iter().find(|d| d.dev == spec.dev);
+                if let Some(why) = device.and_then(|d| d.in_use.clone()) {
+                    return self.show_error(format!("Cannot format {}: it is {why}", spec.dev));
+                }
+                let about = device.map_or_else(|| spec.dev.clone(), describe_device);
+                self.dialog = Some(Dialog::Confirm(ConfirmDialog::format(spec, &about)));
             }
             Submit::DoFormat(spec) => self.do_format(spec).await,
             Submit::ViewerGoto(value, mode) => {
@@ -1038,4 +1046,23 @@ async fn collect_tree(
         }
     }
     out
+}
+
+/// A device as a format prompt names it: node, model, size, and what is on it.
+fn describe_device(d: &crate::mount::BlockDevice) -> String {
+    let mut parts = Vec::new();
+    if !d.model.is_empty() {
+        parts.push(d.model.clone());
+    }
+    parts.push(crate::ui::dialog::widgets::human_size(d.size));
+    match (d.fstype.is_empty(), d.label.is_empty()) {
+        (false, false) => parts.push(format!("{} \"{}\"", d.fstype, d.label)),
+        (false, true) => parts.push(d.fstype.clone()),
+        (true, false) => parts.push(format!("\"{}\"", d.label)),
+        (true, true) => {}
+    }
+    if !d.removable {
+        parts.push("fixed disk".to_string());
+    }
+    format!("{} ({})", d.dev, parts.join(", "))
 }

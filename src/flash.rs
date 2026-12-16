@@ -47,6 +47,8 @@ pub struct FlashTarget {
     pub removable: bool,
     /// Model name (for the confirmation message).
     pub model: String,
+    /// Why it is busy, if it is (see [`crate::mount::BlockDevice::in_use`]).
+    pub in_use: Option<String>,
 }
 
 impl FlashTarget {
@@ -56,15 +58,18 @@ impl FlashTarget {
             size: d.size,
             removable: d.removable,
             model: d.model.clone(),
+            in_use: d.in_use.clone(),
         }
     }
 
-    /// A short human description (`model` if known, else the device node).
+    /// A short human description: the device node, with its model and size
+    /// when known — enough to tell one disk from another before erasing it.
     pub fn describe(&self) -> String {
+        let size = crate::ui::dialog::widgets::human_size(self.size);
         if self.model.is_empty() {
-            self.dev.clone()
+            format!("{} ({size})", self.dev)
         } else {
-            format!("{} ({})", self.dev, self.model)
+            format!("{} ({}, {size})", self.dev, self.model)
         }
     }
 }
@@ -291,6 +296,22 @@ pub fn helper_main(device: &str, image: &str) -> i32 {
     }
 }
 
+/// An "in use" refusal of a device, worded so the user knows what to do.
+fn busy_hint(e: std::io::Error, device: &str) -> std::io::Error {
+    #[cfg(unix)]
+    let busy = e.raw_os_error() == Some(nix::libc::EBUSY);
+    #[cfg(not(unix))]
+    let busy = false;
+    if busy {
+        std::io::Error::other(format!(
+            "{device} is in use (mounted, swap, or part of a RAID, LVM or encrypted volume); \
+             unmount it first"
+        ))
+    } else {
+        e
+    }
+}
+
 /// [`flash_copy`], reporting each committed-byte count as a line on `out` — and
 /// stopping once a report can no longer be written. That is how an abort
 /// reaches a writer running as root: the parent cannot kill a process `sudo`
@@ -354,7 +375,18 @@ fn flash_copy(
 ) -> std::io::Result<()> {
     use std::io::{Read, Write};
     let mut img = std::fs::File::open(image)?;
-    let mut dev = std::fs::OpenOptions::new().write(true).open(device)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true);
+    // An exclusive open of a block device fails (EBUSY) while it — or any
+    // partition on it — is mounted, used as swap or held by RAID / LVM /
+    // dm-crypt: the kernel's own guard against writing under a live
+    // filesystem. (On a regular file it does nothing.)
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(nix::fcntl::OFlag::O_EXCL.bits());
+    }
+    let mut dev = opts.open(device).map_err(|e| busy_hint(e, device))?;
     let window = sync_window(total);
     let mut buf = vec![0u8; CHUNK];
     let (mut written, mut unsynced) = (0u64, 0u64);

@@ -44,9 +44,14 @@ impl FlashTargetDialog {
         }
     }
 
-    /// Whether the device at `idx` is large enough to hold the image.
+    /// Whether the device at `idx` can take the image: large enough, and not
+    /// in use (mounted, swap, RAID/LVM/LUKS).
     fn fits(&self, idx: usize) -> bool {
-        self.image_size > 0 && self.devices.get(idx).is_some_and(|d| d.size >= self.image_size)
+        self.image_size > 0
+            && self
+                .devices
+                .get(idx)
+                .is_some_and(|d| d.size >= self.image_size && d.in_use.is_none())
     }
 
     fn spec(&self, idx: usize) -> Option<Submit> {
@@ -182,7 +187,9 @@ impl FlashTargetDialog {
             } else {
                 d.model.clone()
             };
-            let flag = if !self.fits(i) {
+            let flag = if d.in_use.is_some() {
+                "  (in use)"
+            } else if !self.fits(i) {
                 "  (too small)"
             } else if d.removable {
                 "  removable"

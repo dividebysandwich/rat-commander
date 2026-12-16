@@ -315,12 +315,28 @@ fn flash_confirmations_emit_expected_submits() {
             ..Default::default()
         },
     };
-    // Removable → straight to the destructive confirm; "Flash" → DoFlash.
+    // Removable → straight to the destructive confirm, which starts on Cancel;
+    // "Flash" → DoFlash.
     let mut d = ConfirmDialog::flash_confirm(spec(true));
+    assert!(matches!(d.handle_key(key(KeyCode::Enter)), DialogResult::Cancel));
+    let mut d = ConfirmDialog::flash_confirm(spec(true));
+    // A letter only moves to the button on a destructive question.
+    assert!(matches!(d.handle_key(key(KeyCode::Char('y'))), DialogResult::None));
     match d.handle_key(key(KeyCode::Enter)) {
         DialogResult::Submit(Submit::DoFlash(s)) => assert_eq!(s.target.dev, "/dev/sdb"),
         _ => panic!("expected DoFlash"),
     }
+    // The format confirm likewise starts on Cancel.
+    let fmt = crate::mount::FormatSpec {
+        dev: "/dev/sdb1".into(),
+        fs: crate::mount::FsType::Vfat,
+        label: String::new(),
+        quick: false,
+        inode_bytes: String::new(),
+    };
+    let mut d = ConfirmDialog::format(fmt, "/dev/sdb1 (Stick, 8 GB, vfat)");
+    assert!(d.message.contains("Stick, 8 GB"), "{}", d.message);
+    assert!(matches!(d.handle_key(key(KeyCode::Enter)), DialogResult::Cancel));
     // Non-removable danger defaults to Cancel; "Continue" → FlashConfirm.
     let mut d = ConfirmDialog::flash_danger(spec(false));
     assert!(matches!(d.handle_key(key(KeyCode::Enter)), DialogResult::Cancel));
@@ -2092,4 +2108,31 @@ fn drive_dialog_volume_rows_wrap_inside_a_narrow_panel() {
     for line in lines.iter().filter(|l| l.contains('\u{2502}')) {
         assert_eq!(line.matches('\u{2502}').count(), 2, "row escaped the box: {line}");
     }
+}
+
+/// A device in use is never offered for formatting or flashing.
+#[test]
+fn a_busy_device_offers_no_format_or_flash() {
+    let labels = |d: &ConfirmDialog| d.buttons.iter().map(|b| b.label.clone()).collect::<Vec<_>>();
+    let free = crate::mount::BlockDevice {
+        name: "sdb1".into(),
+        dev: "/dev/sdb1".into(),
+        ..Default::default()
+    };
+    let menu = ConfirmDialog::device_menu(&free);
+    assert!(labels(&menu).contains(&"Format".to_string()));
+    assert!(labels(&menu).contains(&"Flash image".to_string()));
+
+    let busy = crate::mount::BlockDevice { in_use: Some("in use as swap".into()), ..free.clone() };
+    let menu = ConfirmDialog::device_menu(&busy);
+    assert!(
+        !labels(&menu).iter().any(|l| l == "Format" || l == "Flash image"),
+        "{:?}",
+        labels(&menu)
+    );
+    assert!(menu.message.contains("in use as swap"));
+
+    let mounted = crate::mount::BlockDevice { mountpoint: Some("/mnt".into()), ..free };
+    let menu = ConfirmDialog::device_menu(&mounted);
+    assert!(!labels(&menu).iter().any(|l| l == "Format" || l == "Flash image"));
 }

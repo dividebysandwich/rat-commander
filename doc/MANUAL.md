@@ -3213,14 +3213,21 @@ leaving the file manager.
 
 **Operation.** **Enter** (or double-click) a device for an action menu —
 **Mount** / **Format** / **Flash image** / **Create image** when it's free, or
-**Unmount** / **Flash image** / **Create image** when mounted. **Enter** on a
+**Unmount** / **Create image** when mounted. A device that is **in use** —
+mounted itself or through any of its partitions, active swap, or part of a RAID,
+LVM or encrypted volume — is never offered for formatting or flashing, and the
+menu says why. **Enter** on a
 mount offers **Unmount** / **Sync**. Mounting prompts for a path (offering to
 create it if missing); unmounting asks to confirm, and unmounting an **essential
 system mount point** (`/`, `/boot`, …) raises a warning.
 
 **Format** writes a fresh **FAT32, FAT16, VFAT, NTFS, EXT4/3/2 or BTRFS**
 filesystem, with a volume label and filesystem-specific options (quick format,
-bytes-per-inode), behind a destructive-action confirmation.
+bytes-per-inode), behind a destructive-action confirmation that names the
+device (model, size, what is on it now) and starts on **Cancel**. On such a
+red confirmation a letter key only moves to its button; **Enter** then
+confirms. Whether the device is in use is checked once more just before it is
+erased.
 
 Privileged operations need root: when not run as root they use **`sudo`** —
 non-interactively where possible, otherwise prompting for a password. Passwords
@@ -3294,9 +3301,12 @@ re-run `sudo` without re-prompting, and is discarded when the view closes.
 **Flash an image to a disk.** Press **Enter** on a raw image file (`.iso`,
 `.img`, `.raw`, `.bin`, `.dd`, …) to open a **target picker** listing every block
 device and partition with its name, vendor/model, serial, label, filesystem and
-size. Devices too small for the image can't be selected. Choosing a target asks
-to confirm; a **non-removable** (fixed/system) disk raises an extra warning
-first. The same flow is reachable from the disk manager's **Flash image** action,
+size. Devices too small for the image, and devices **in use** (mounted, swap,
+RAID/LVM/encrypted), can't be selected. Choosing a target asks to confirm, with
+Cancel focused; a **non-removable** (fixed/system) disk raises an extra warning
+first. The writer opens the device exclusively, so the kernel itself refuses a
+device that went into use in the meantime. **Abort** stops the writer, even
+when it runs as root through `sudo`. The same flow is reachable from the disk manager's **Flash image** action,
 which opens a small file browser to pick the image.
 
 **Create an image of a device.** In the disk manager, the **Create image** action

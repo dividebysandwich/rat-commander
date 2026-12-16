@@ -220,6 +220,9 @@ impl AppState {
         if target.size < size {
             return self.show_error(format!("Device {} is too small for this image", target.dev));
         }
+        if let Some(why) = &target.in_use {
+            return self.show_error(format!("Cannot flash {}: it is {why}", target.dev));
+        }
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let spec = crate::flash::FlashSpec {
             image_path: path,
@@ -240,6 +243,13 @@ impl AppState {
         if spec.target.size < spec.image_size {
             return self
                 .show_error(format!("Device {} is too small for this image", spec.target.dev));
+        }
+        // And whether it went into use since it was picked.
+        let devices = crate::mount::list_block_devices(&crate::mount::list_mounts());
+        if let Some(why) =
+            devices.iter().find(|d| d.dev == spec.target.dev).and_then(|d| d.in_use.as_ref())
+        {
+            return self.show_error(format!("Cannot flash {}: it is {why}", spec.target.dev));
         }
         if crate::mount::is_root() {
             self.begin_flash(spec, crate::flash::FlashAuth::Root);

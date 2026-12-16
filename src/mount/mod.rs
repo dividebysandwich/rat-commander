@@ -11,6 +11,7 @@ pub mod render;
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// Two left clicks on the same row within this window count as a double-click.
@@ -42,6 +43,69 @@ pub struct BlockDevice {
     /// Whether the backing disk is removable (sysfs `removable` == 1). Flashing a
     /// non-removable device is flagged as extra-dangerous.
     pub removable: bool,
+    /// Why the device must not be formatted or flashed right now — it, or a
+    /// partition on it, is mounted, used as swap, or part of a RAID / LVM /
+    /// encrypted volume. `None` when it is free.
+    pub in_use: Option<String>,
+}
+
+/// Work out which devices are in use (see [`BlockDevice::in_use`]): a device is
+/// busy when it — or, for a whole disk, any of its partitions — is mounted, is
+/// active swap (`swaps`: device nodes from `/proc/swaps`), or is held by
+/// another block device (`held`: kernel names with entries under sysfs
+/// `holders`, i.e. RAID members, LVM physical volumes, LUKS containers).
+pub fn mark_in_use(devices: &mut [BlockDevice], swaps: &[String], held: &HashSet<String>) {
+    let reason = |d: &BlockDevice| -> Option<String> {
+        if let Some(mp) = &d.mountpoint {
+            return Some(format!("mounted at {mp}"));
+        }
+        if swaps.contains(&d.dev) {
+            return Some("in use as swap".to_string());
+        }
+        if held.contains(&d.name) {
+            return Some("part of a RAID, LVM or encrypted volume".to_string());
+        }
+        None
+    };
+    let own: Vec<Option<String>> = devices.iter().map(reason).collect();
+    let reasons: Vec<Option<String>> = devices
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            own[i].clone().or_else(|| {
+                // A whole disk is busy when any partition on it is.
+                devices.iter().zip(&own).find_map(|(p, r)| {
+                    (p.parent.as_deref() == Some(d.name.as_str()))
+                        .then(|| r.as_ref().map(|r| format!("{} is {r}", p.name)))
+                        .flatten()
+                })
+            })
+        })
+        .collect();
+    for (d, r) in devices.iter_mut().zip(reasons) {
+        d.in_use = r;
+    }
+}
+
+/// The device nodes in active use as swap (`/proc/swaps`).
+#[cfg(target_os = "linux")]
+fn active_swaps() -> Vec<String> {
+    std::fs::read_to_string("/proc/swaps")
+        .map(|t| {
+            t.lines()
+                .skip(1)
+                .filter_map(|l| l.split_whitespace().next())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether another block device holds `name` (sysfs `holders` is not empty).
+#[cfg(target_os = "linux")]
+fn is_held(name: &str) -> bool {
+    std::fs::read_dir(format!("/sys/class/block/{name}/holders"))
+        .is_ok_and(|mut entries| entries.next().is_some())
 }
 
 /// One active mount of a block device.
@@ -566,6 +630,11 @@ pub fn list_block_devices(mounts: &[MountEntry]) -> Vec<BlockDevice> {
     let Ok(parts) = std::fs::read_to_string("/proc/partitions") else {
         return Vec::new();
     };
+    // A mount names its device however it was mounted (`/dev/mapper/root`,
+    // `/dev/disk/by-uuid/…`); resolved, those are the `/dev/dm-0` and
+    // `/dev/sda2` listed here.
+    let resolved: Vec<Option<std::path::PathBuf>> =
+        mounts.iter().map(|m| std::fs::canonicalize(&m.dev).ok()).collect();
     let mut out = Vec::new();
     for line in parts.lines().skip(2) {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -580,7 +649,9 @@ pub fn list_block_devices(mounts: &[MountEntry]) -> Vec<BlockDevice> {
             continue;
         }
         let dev = format!("/dev/{name}");
-        let m = mounts.iter().find(|m| m.dev == dev);
+        let m = mounts.iter().zip(&resolved).find_map(|(m, r)| {
+            (m.dev == dev || r.as_deref() == Some(std::path::Path::new(&dev))).then_some(m)
+        });
         // Filesystem type + label from udev (works for unmounted devices too);
         // fall back to the active mount's fstype.
         let (mut fstype, label) = udev_fs_info(major, minor);
@@ -605,8 +676,12 @@ pub fn list_block_devices(mounts: &[MountEntry]) -> Vec<BlockDevice> {
             model: read_sys(&format!("{base}/model")),
             serial: read_sys(&format!("{base}/serial")),
             removable: read_sys(&format!("/sys/block/{disk}/removable")) == "1",
+            in_use: None,
         });
     }
+    let held: HashSet<String> =
+        out.iter().filter(|d| is_held(&d.name)).map(|d| d.name.clone()).collect();
+    mark_in_use(&mut out, &active_swaps(), &held);
     tree_order(out)
 }
 
@@ -867,6 +942,41 @@ fn unescape_mount(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dev(name: &str, parent: Option<&str>) -> BlockDevice {
+        BlockDevice {
+            name: name.into(),
+            dev: format!("/dev/{name}"),
+            parent: parent.map(String::from),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_device_is_in_use_when_it_or_a_partition_is_busy() {
+        let mut devices = vec![
+            dev("sda", None),
+            dev("sda1", Some("sda")),
+            dev("sda2", Some("sda")),
+            dev("sdb", None),
+            dev("sdb1", Some("sdb")),
+            dev("sdc", None),
+            dev("sdd", None),
+            dev("sdd1", Some("sdd")),
+        ];
+        devices[1].mountpoint = Some("/boot".into());
+        let swaps = vec!["/dev/sdb1".to_string()];
+        let held: HashSet<String> = ["sdc".to_string()].into();
+        mark_in_use(&mut devices, &swaps, &held);
+        let why = |n: &str| devices.iter().find(|d| d.name == n).unwrap().in_use.clone();
+        assert_eq!(why("sda1").as_deref(), Some("mounted at /boot"));
+        assert_eq!(why("sda").as_deref(), Some("sda1 is mounted at /boot"), "its disk too");
+        assert_eq!(why("sda2"), None, "a sibling partition is free");
+        assert_eq!(why("sdb1").as_deref(), Some("in use as swap"));
+        assert!(why("sdb").is_some());
+        assert_eq!(why("sdc").as_deref(), Some("part of a RAID, LVM or encrypted volume"));
+        assert_eq!((why("sdd"), why("sdd1")), (None, None));
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
