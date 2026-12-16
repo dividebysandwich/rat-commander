@@ -279,6 +279,12 @@ impl Engine {
             match entry.kind {
                 VfsKind::Dir => {
                     for child in fs.read_dir(path).await? {
+                        // A link listed as a link is one item, whatever a
+                        // backend's stat makes of it (see `delete_tree`).
+                        if child.kind == VfsKind::Symlink {
+                            self.files_total += 1;
+                            continue;
+                        }
                         let cp = path.join(&child.name);
                         self.scan(fs, &cp).await?;
                     }
@@ -665,7 +671,15 @@ impl Engine {
                 VfsKind::Dir => {
                     for child in fs.read_dir(&path).await? {
                         let cp = path.join(&child.name);
-                        self.delete_tree(fs, cp).await?;
+                        // A symlink is removed as itself and never descended
+                        // into — even if this backend's stat were to follow it
+                        // and call it a directory, which would delete the
+                        // contents of whatever it points to.
+                        if child.kind == VfsKind::Symlink {
+                            self.remove_leaf(fs, &cp).await?;
+                        } else {
+                            self.delete_tree(fs, cp).await?;
+                        }
                     }
                     if let Err(e) = fs.remove_dir(&path).await {
                         // A directory whose children were skipped is simply not
@@ -673,17 +687,22 @@ impl Engine {
                         self.handle_denied(&e, &path, true).await?;
                     }
                 }
-                _ => {
-                    self.current_name = path.file_name();
-                    if let Err(e) = fs.remove_file(&path).await {
-                        self.handle_denied(&e, &path, false).await?;
-                    }
-                    self.files_done += 1;
-                    self.emit(false);
-                }
+                _ => self.remove_leaf(fs, &path).await?,
             }
             Ok(())
         })
+    }
+
+    /// Remove one non-directory entry (a file, a link, a special file).
+    async fn remove_leaf(&mut self, fs: &Arc<dyn Vfs>, path: &VfsPath) -> Result<()> {
+        self.check_cancel()?;
+        self.current_name = path.file_name();
+        if let Err(e) = fs.remove_file(path).await {
+            self.handle_denied(&e, path, false).await?;
+        }
+        self.files_done += 1;
+        self.emit(false);
+        Ok(())
     }
 
     /// Move one source into the freedesktop trash.
@@ -857,6 +876,11 @@ fn count_tree<'a>(
         let entry = fs.stat(path).await?;
         if entry.kind == VfsKind::Dir {
             for child in fs.read_dir(path).await? {
+                // A link is one item, never a tree to walk (see `delete_tree`).
+                if child.kind == VfsKind::Symlink {
+                    *files += 1;
+                    continue;
+                }
                 let cp = path.join(&child.name);
                 count_tree(fs, &cp, files, bytes).await?;
             }
@@ -1275,6 +1299,92 @@ mod tests {
         assert_eq!(std::fs::read(dst_dir.join("src/plain.txt")).unwrap(), b"x");
         assert!(!dst_dir.join("src/pipe").exists());
         assert!(src.join("pipe").exists() && src.join("link").symlink_metadata().is_ok());
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Deleting a folder that holds a link to another folder removes the link
+    /// and nothing it points to — even on a backend whose stat follows links
+    /// (as SFTP's once did) and so calls the link a directory. A link cycle
+    /// does not send the walk round in circles either.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn delete_never_walks_into_a_linked_directory() {
+        /// Local files, but `stat` follows a final symlink.
+        struct FollowLinks(LocalFs);
+        #[async_trait::async_trait]
+        impl Vfs for FollowLinks {
+            fn scheme(&self) -> &str {
+                self.0.scheme()
+            }
+            fn capabilities(&self) -> crate::vfs::Capabilities {
+                self.0.capabilities()
+            }
+            async fn read_dir(&self, p: &VfsPath) -> Result<Vec<crate::vfs::VfsEntry>> {
+                self.0.read_dir(p).await
+            }
+            async fn stat(&self, p: &VfsPath) -> Result<crate::vfs::VfsEntry> {
+                let mut e = self.0.stat(p).await?;
+                if e.kind == VfsKind::Symlink
+                    && let Ok(m) = tokio::fs::metadata(p.as_path()).await
+                {
+                    e.kind = if m.is_dir() { VfsKind::Dir } else { VfsKind::File };
+                }
+                Ok(e)
+            }
+            async fn open_read(&self, p: &VfsPath) -> Result<crate::vfs::BoxRead> {
+                self.0.open_read(p).await
+            }
+            async fn open_write(
+                &self,
+                p: &VfsPath,
+                m: crate::vfs::WriteMeta,
+            ) -> Result<crate::vfs::BoxWrite> {
+                self.0.open_write(p, m).await
+            }
+            async fn mkdir(&self, p: &VfsPath) -> Result<()> {
+                self.0.mkdir(p).await
+            }
+            async fn remove_file(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_file(p).await
+            }
+            async fn remove_dir(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_dir(p).await
+            }
+            async fn rename(&self, a: &VfsPath, b: &VfsPath) -> Result<()> {
+                self.0.rename(a, b).await
+            }
+        }
+
+        let root = unique_dir("linkdelete");
+        let keep = root.join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("precious.txt"), b"keep me").unwrap();
+        let doomed = root.join("doomed");
+        std::fs::create_dir_all(&doomed).unwrap();
+        std::fs::write(doomed.join("junk.txt"), b"junk").unwrap();
+        std::os::unix::fs::symlink(&keep, doomed.join("to_keep")).unwrap();
+        std::os::unix::fs::symlink("..", doomed.join("loop")).unwrap();
+
+        let fs: Arc<dyn Vfs> = Arc::new(FollowLinks(LocalFs::new()));
+        let (tx, _rx) = async_bridge::channel();
+        let (_reply_tx, reply_rx) = mpsc::channel(1);
+        let req = OpRequest {
+            kind: OpKind::Delete,
+            src_fs: fs.clone(),
+            sources: vec![VfsPath::local(&doomed)],
+            dst_fs: None,
+            dst_dir: None,
+            dst_name: None,
+            overwrite_all: false,
+            steps: Vec::new(),
+        };
+        let run = run(4, req, tx, CancelToken::new(), reply_rx);
+        let outcome =
+            tokio::time::timeout(std::time::Duration::from_secs(10), run).await.expect("no loop");
+        assert!(matches!(outcome, TaskOutcome::Done), "{outcome:?}");
+        assert!(!doomed.exists(), "the folder and its links are gone");
+        assert_eq!(std::fs::read(keep.join("precious.txt")).unwrap(), b"keep me");
 
         std::fs::remove_dir_all(&root).ok();
     }

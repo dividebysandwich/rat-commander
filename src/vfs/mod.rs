@@ -239,6 +239,12 @@ pub trait Vfs: Send + Sync {
     fn capabilities(&self) -> Capabilities;
 
     async fn read_dir(&self, dir: &VfsPath) -> Result<Vec<VfsEntry>>;
+    /// The entry at `path` itself. A symlink must be reported **as a symlink**
+    /// (lstat, not stat): the ops engine walks into what stat calls a directory,
+    /// and following a link there would copy — or delete — the contents of
+    /// whatever it points to. Where a link's target is known, fill in
+    /// `symlink_target` / `symlink_dir` / `symlink_broken` as well. A path that
+    /// does not exist is an error, never a guess.
     async fn stat(&self, path: &VfsPath) -> Result<VfsEntry>;
 
     async fn open_read(&self, path: &VfsPath) -> Result<BoxRead>;

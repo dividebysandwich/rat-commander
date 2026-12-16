@@ -7,7 +7,7 @@
 //! data connections follow, resuming its TLS session), its certificate checked
 //! as [`super::tls`] describes.
 
-use super::{Connection, Protocol, RemoteCreds, parse_unix_listing_line, tls};
+use super::{Connection, ParsedListing, Protocol, RemoteCreds, parse_unix_listing_line, tls};
 use crate::util::{Error, Result};
 use crate::vfs::membuf::{pipe_download, pipe_upload};
 use crate::vfs::{BoxRead, BoxWrite, Capabilities, Vfs, VfsEntry, VfsKind, VfsPath, WriteMeta};
@@ -142,41 +142,28 @@ impl Vfs for FtpFs {
 
     async fn stat(&self, path: &VfsPath) -> Result<VfsEntry> {
         let mut guard = self.conn.lock().await;
-        // FTP has no stat; SIZE succeeds for files, fails for directories.
-        match guard.size(&path_str(path)).await {
-            Ok(size) => Ok(VfsEntry {
-                name: path.file_name(),
-                kind: VfsKind::File,
-                size: size as u64,
-                mtime: None,
-                atime: None,
-                ctime: None,
-                btime: None,
-                inode: None,
-                mode: None,
-                uid: None,
-                gid: None,
-                symlink_target: None,
-                symlink_broken: false,
-                symlink_dir: false,
-            }),
-            Err(_) => Ok(VfsEntry {
-                name: path.file_name(),
-                kind: VfsKind::Dir,
-                size: 0,
-                mtime: None,
-                atime: None,
-                ctime: None,
-                btime: None,
-                inode: None,
-                mode: None,
-                uid: None,
-                gid: None,
-                symlink_target: None,
-                symlink_broken: false,
-                symlink_dir: false,
-            }),
+        // FTP has no stat. SIZE answers quickly for a regular file; anything
+        // else — a directory, a link, a missing path, or a server without SIZE —
+        // is looked up in its parent's listing, which also tells a link apart
+        // from the directory it points to.
+        let p = path_str(path);
+        if let Ok(size) = guard.size(&p).await {
+            return Ok(VfsEntry { kind: VfsKind::File, size: size as u64, ..bare_entry(path) });
         }
+        let Some(parent) = path.parent() else {
+            return Ok(VfsEntry { kind: VfsKind::Dir, ..bare_entry(path) });
+        };
+        let lines =
+            guard.list(Some(&path_str(&parent))).await.map_err(|e| Error::other(e.to_string()))?;
+        stat_from_listing(&path.file_name(), &lines)
+            .map(|p| VfsEntry {
+                kind: p.kind,
+                size: p.size,
+                mode: p.mode,
+                symlink_target: p.symlink_target,
+                ..bare_entry(path)
+            })
+            .ok_or(Error::NotFound(p))
     }
 
     async fn open_read(&self, path: &VfsPath) -> Result<BoxRead> {
@@ -235,11 +222,58 @@ impl Vfs for FtpFs {
     }
 }
 
+/// An entry for `path` with nothing known about it yet.
+fn bare_entry(path: &VfsPath) -> VfsEntry {
+    VfsEntry {
+        name: path.file_name(),
+        kind: VfsKind::Other,
+        size: 0,
+        mtime: None,
+        atime: None,
+        ctime: None,
+        btime: None,
+        inode: None,
+        mode: None,
+        uid: None,
+        gid: None,
+        symlink_target: None,
+        symlink_broken: false,
+        symlink_dir: false,
+    }
+}
+
+/// The line for `name` in a directory's `LIST` output, parsed; `None` when the
+/// directory has no such entry.
+fn stat_from_listing(name: &str, lines: &[String]) -> Option<ParsedListing> {
+    lines.iter().filter_map(|l| parse_unix_listing_line(l)).find(|p| p.name == name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::certs::{pem_blocks, testdata};
     use suppaftp::tokio_rustls::rustls;
+
+    #[test]
+    fn an_entry_is_looked_up_in_its_parents_listing() {
+        let lines: Vec<String> = [
+            "drwxr-xr-x 2 u g 4096 2024-01-02 12:00 docs",
+            "lrwxrwxrwx 1 u g 4 2024-01-02 12:00 shortcut -> docs",
+            "-rw-r--r-- 1 u g 42 Jan  2 12:00 notes.txt",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        assert_eq!(stat_from_listing("docs", &lines).unwrap().kind, VfsKind::Dir);
+        // A link to a directory is a link, not the directory it points at.
+        let link = stat_from_listing("shortcut", &lines).unwrap();
+        assert_eq!(link.kind, VfsKind::Symlink);
+        assert_eq!(link.symlink_target.as_deref(), Some("docs"));
+        let file = stat_from_listing("notes.txt", &lines).unwrap();
+        assert_eq!((file.kind, file.size), (VfsKind::File, 42));
+        // Something that is not there is not there (it used to be a directory).
+        assert!(stat_from_listing("missing", &lines).is_none());
+    }
     use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 
     /// Answer FTP commands on `stream` until it closes: the replies a login,

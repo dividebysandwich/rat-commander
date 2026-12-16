@@ -73,3 +73,60 @@ async fn live_append_adds_to_the_end_over_sftp_and_scp() {
         let _ = fs.remove_dir(&dir).await;
     }
 }
+
+/// Deleting a folder over SFTP or SCP that holds a link to another folder
+/// removes the link, never the files in the folder it points to.
+#[tokio::test]
+#[ignore]
+async fn live_delete_leaves_a_linked_directory_alone() {
+    for protocol in [Protocol::Sftp, Protocol::Scp] {
+        let Some((fs, dir)) = session(protocol, "linkdel").await else {
+            return;
+        };
+        // The fixture is built over SFTP (SCP cannot make links); paths are
+        // the same server paths either way.
+        let (maker, _) = session(Protocol::Sftp, "linkdel-maker").await.unwrap();
+        let on = |p: &VfsPath| VfsPath { scheme: "sftp-live".into(), ..p.clone() };
+        let keep = dir.join("keep");
+        fs.mkdir(&keep).await.unwrap();
+        write(&fs, &keep.join("precious.txt"), b"keep me", false).await;
+        let doomed = dir.join("doomed");
+        fs.mkdir(&doomed).await.unwrap();
+        write(&fs, &doomed.join("junk.txt"), b"junk", false).await;
+        let link = doomed.join("to_keep");
+        maker.symlink(&keep.posix_path(), &on(&link)).await.expect("symlink");
+
+        // The link is seen as a link, pointing where it was told to.
+        let st = fs.stat(&link).await.expect("stat the link");
+        assert_eq!(st.kind, crate::vfs::VfsKind::Symlink, "{protocol:?}");
+        if protocol == Protocol::Sftp {
+            assert!(st.symlink_dir, "{protocol:?}: points at a directory");
+            assert_eq!(st.symlink_target.as_deref(), Some(keep.posix_path().as_str()));
+        }
+
+        let (tx, _rx) = crate::util::async_bridge::channel();
+        let (_reply_tx, reply_rx) = tokio::sync::mpsc::channel(1);
+        let req = crate::ops::OpRequest {
+            kind: crate::ops::OpKind::Delete,
+            src_fs: fs.clone(),
+            sources: vec![doomed.clone()],
+            dst_fs: None,
+            dst_dir: None,
+            dst_name: None,
+            overwrite_all: false,
+            steps: Vec::new(),
+        };
+        let outcome =
+            crate::ops::engine::run(1, req, tx, crate::ops::CancelToken::new(), reply_rx).await;
+        assert!(
+            matches!(outcome, crate::ops::progress::TaskOutcome::Done),
+            "{protocol:?}: {outcome:?}"
+        );
+        assert!(fs.stat(&doomed).await.is_err(), "{protocol:?}: deleted");
+        assert_eq!(read(&fs, &keep.join("precious.txt")).await, b"keep me", "{protocol:?}");
+
+        let _ = fs.remove_file(&keep.join("precious.txt")).await;
+        let _ = fs.remove_dir(&keep).await;
+        let _ = fs.remove_dir(&dir).await;
+    }
+}

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::util::{Error, Result};
 use crate::vfs::membuf::{pipe_download, pipe_upload};
-use crate::vfs::{BoxRead, BoxWrite, Capabilities, Vfs, VfsEntry, VfsKind, VfsPath, WriteMeta};
+use crate::vfs::{BoxRead, BoxWrite, Capabilities, Vfs, VfsEntry, VfsPath, WriteMeta};
 use russh::ChannelMsg;
 use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
@@ -125,23 +125,9 @@ impl Vfs for ScpFs {
                 return Ok(entry_from(path.file_name(), p));
             }
         }
-        // Fallback: assume a directory.
-        Ok(VfsEntry {
-            name: path.file_name(),
-            kind: VfsKind::Dir,
-            size: 0,
-            mtime: None,
-            atime: None,
-            ctime: None,
-            btime: None,
-            inode: None,
-            mode: None,
-            uid: None,
-            gid: None,
-            symlink_target: None,
-            symlink_broken: false,
-            symlink_dir: false,
-        })
+        // Never guess: a path taken for a directory would be walked into (and
+        // its contents deleted) when it may be something else entirely.
+        Err(Error::other(format!("cannot read the remote listing of {}", path_str(path))))
     }
 
     async fn open_read(&self, path: &VfsPath) -> Result<BoxRead> {

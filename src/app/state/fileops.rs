@@ -90,7 +90,7 @@ impl AppState {
         // `*` happens to exist.
         let masked = !ends_with_sep && target.file_name().contains('*');
         let target_is_dir =
-            !masked && dst_fs.stat(&target).await.map(|e| e.kind.is_dir()).unwrap_or(false);
+            !masked && dst_fs.stat(&target).await.map(|e| e.is_dir_like()).unwrap_or(false);
         let rename = masked || (sources.len() == 1 && !ends_with_sep && !target_is_dir);
         let (dst_dir, dst_name) = match (rename, target.parent()) {
             (true, Some(parent)) => (parent, Some(target.file_name())),

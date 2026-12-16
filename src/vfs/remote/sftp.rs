@@ -111,11 +111,23 @@ impl Vfs for SftpFs {
         Ok(out)
     }
 
+    /// The entry itself, not what a symlink points at (LSTAT, like the local
+    /// backend's `symlink_metadata`): a delete or copy must treat a link as a
+    /// link, never walk into the directory it points to. For a link, its target
+    /// and whether that is a directory (or missing) are filled in as well.
     async fn stat(&self, path: &VfsPath) -> Result<VfsEntry> {
-        let m =
-            self.sftp.metadata(path_str(path)).await.map_err(|e| Error::other(e.to_string()))?;
+        let p = path_str(path);
+        let m = self.sftp.symlink_metadata(&p).await.map_err(|e| Error::other(e.to_string()))?;
         let kind = kind_of(m.file_type());
-        Ok(entry_from(path.file_name(), kind, &m))
+        let mut entry = entry_from(path.file_name(), kind, &m);
+        if kind == VfsKind::Symlink {
+            entry.symlink_target = self.sftp.read_link(&p).await.ok();
+            match self.sftp.metadata(&p).await {
+                Ok(target) => entry.symlink_dir = target.file_type().is_dir(),
+                Err(_) => entry.symlink_broken = true,
+            }
+        }
+        Ok(entry)
     }
 
     async fn open_read(&self, path: &VfsPath) -> Result<BoxRead> {
@@ -178,8 +190,15 @@ impl Vfs for SftpFs {
         self.sftp.set_metadata(path_str(path), attrs).await.map_err(|e| Error::other(e.to_string()))
     }
 
+    /// OpenSSH's sftp-server reads SSH_FXP_SYMLINK's two paths the other way
+    /// round from the protocol draft (target first, then the link — see the
+    /// "SSH_FXP_SYMLINK" note in OpenSSH's PROTOCOL file), and as nearly every
+    /// SFTP server is OpenSSH, clients (paramiko and others) send them in its
+    /// order. Sent in the draft's order, the server tries to create the link
+    /// at the *target's* path: it fails when that exists, and leaves a stray
+    /// link elsewhere when it does not.
     async fn symlink(&self, target: &str, link: &VfsPath) -> Result<()> {
-        self.sftp.symlink(path_str(link), target).await.map_err(|e| Error::other(e.to_string()))
+        self.sftp.symlink(target, path_str(link)).await.map_err(|e| Error::other(e.to_string()))
     }
 
     async fn read_link(&self, path: &VfsPath) -> Result<String> {
