@@ -152,7 +152,7 @@ impl AppState {
             head_path,
             &head_data,
             name,
-            work_path,
+            work_path.clone(),
             &work_data,
         );
         // The staging keys work off `git diff`, not off the view's own deltas —
@@ -166,6 +166,9 @@ impl AppState {
                 .unwrap_or(false);
             view.git = Some(crate::diff::GitCtx { root, rel, unstaged, staged_dirty });
         }
+        // Only the working file can be saved; note it as it is now.
+        let now = self.disk_stamp_now(&work_path).await;
+        view.set_disk_stamp(&work_path, Some(now));
         self.diffview = Some(view);
     }
 

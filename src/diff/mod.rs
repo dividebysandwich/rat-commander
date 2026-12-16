@@ -77,6 +77,9 @@ pub struct DiffView {
     /// The encoding each side was read in, and is saved in.
     left_enc: TextEncoding,
     right_enc: TextEncoding,
+    /// What each side's file looked like on disk when read (or last saved);
+    /// see [`crate::editor::EditorState::disk_stamp`].
+    stamps: [Option<Option<crate::editor::DiskStamp>>; 2],
     left_dirty: bool,
     right_dirty: bool,
     rows: Vec<Row>,
@@ -115,6 +118,7 @@ impl DiffView {
             right_nl,
             left_enc,
             right_enc,
+            stamps: [None, None],
             left_dirty: false,
             right_dirty: false,
             rows: Vec::new(),
@@ -178,6 +182,36 @@ impl DiffView {
             out.push((path.clone(), bytes));
         }
         Ok(out)
+    }
+
+    /// The files on each side.
+    pub fn paths(&self) -> [VfsPath; 2] {
+        [self.left_path.clone(), self.right_path.clone()]
+    }
+
+    /// The stamp taken for the side showing `path`.
+    pub fn disk_stamp(&self, path: &VfsPath) -> Option<Option<crate::editor::DiskStamp>> {
+        if *path == self.left_path {
+            self.stamps[0]
+        } else if *path == self.right_path {
+            self.stamps[1]
+        } else {
+            None
+        }
+    }
+
+    /// Record what the file `path` looks like on disk now.
+    pub fn set_disk_stamp(
+        &mut self,
+        path: &VfsPath,
+        stamp: Option<Option<crate::editor::DiskStamp>>,
+    ) {
+        if *path == self.left_path {
+            self.stamps[0] = stamp;
+        }
+        if *path == self.right_path {
+            self.stamps[1] = stamp;
+        }
     }
 
     pub fn mark_saved(&mut self) {

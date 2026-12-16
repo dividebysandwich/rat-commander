@@ -174,6 +174,14 @@ impl Vfs for LocalFs {
         Ok(Box::new(f))
     }
 
+    async fn replace_file(&self, path: &VfsPath, data: &[u8]) -> Result<()> {
+        let (path, data) = (path.as_path().to_path_buf(), data.to_vec());
+        tokio::task::spawn_blocking(move || crate::util::atomic::replace_file(&path, &data))
+            .await
+            .map_err(|e| crate::util::Error::other(e.to_string()))??;
+        Ok(())
+    }
+
     async fn mkdir(&self, path: &VfsPath) -> Result<()> {
         fs::create_dir(path.as_path()).await?;
         Ok(())

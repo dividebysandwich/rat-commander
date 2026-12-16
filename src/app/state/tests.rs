@@ -7465,3 +7465,78 @@ async fn an_unreadable_file_does_not_open_as_an_empty_buffer() {
     assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Saving over a file that something else changed since the editor read it
+/// asks first; only an explicit "Overwrite" replaces that change.
+#[tokio::test]
+async fn saving_over_a_file_changed_on_disk_asks_first() {
+    let dir = crate::util::temp::rc_temp_path("test-changed");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.txt");
+    std::fs::write(&file, b"original\n").unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.open_path_in_editor(file.clone()).await;
+    st.editor.as_mut().unwrap().insert_at_cursor("mine ");
+    // Meanwhile, someone else saves the file.
+    std::fs::write(&file, b"their much longer version\n").unwrap();
+
+    st.save_editor(false).await;
+    let Some(Dialog::Confirm(d)) = &st.dialog else { panic!("asks before overwriting") };
+    assert!(d.message.contains("changed on disk"), "{}", d.message);
+    assert_eq!(std::fs::read(&file).unwrap(), b"their much longer version\n");
+
+    st.dialog = None;
+    st.handle_submit(Submit::EditorSaveForce(false)).await;
+    assert_eq!(std::fs::read(&file).unwrap(), b"mine original\n", "overwritten on request");
+    // Its own save is not a change made by someone else.
+    st.editor.as_mut().unwrap().insert_at_cursor("again ");
+    st.save_editor(false).await;
+    assert!(st.dialog.is_none(), "no question after its own save");
+    assert_eq!(std::fs::read(&file).unwrap(), b"mine again original\n");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The comparison view asks the same way, and closing it with "save" keeps it
+/// open while the question stands.
+#[tokio::test]
+async fn the_comparison_asks_before_saving_over_a_change_on_disk() {
+    let dir = crate::util::temp::rc_temp_path("test-diffchanged");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (l, r) = (dir.join("l.txt"), dir.join("r.txt"));
+    std::fs::write(&l, b"one\ntwo\n").unwrap();
+    std::fs::write(&r, b"one\nTWO\n").unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    let mut view = crate::diff::DiffView::new(
+        "l".into(),
+        VfsPath::local(&l),
+        b"one\ntwo\n",
+        "r".into(),
+        VfsPath::local(&r),
+        b"one\nTWO\n",
+    );
+    for path in view.paths() {
+        let now = st.disk_stamp_now(&path).await;
+        view.set_disk_stamp(&path, Some(now));
+    }
+    st.diffview = Some(view);
+    // Copy the right block over the left, then have the left file change.
+    st.diffview.as_mut().unwrap().handle_key(KeyEvent::new(KeyCode::Left, KeyModifiers::CONTROL));
+    assert!(st.diffview.as_ref().unwrap().dirty());
+    std::fs::write(&l, b"someone else's edit\n").unwrap();
+
+    st.handle_submit(Submit::DiffSaveQuit).await;
+    assert!(st.diffview.is_some(), "not closed while the question stands");
+    assert!(matches!(st.dialog, Some(Dialog::Confirm(_))));
+    assert_eq!(std::fs::read(&l).unwrap(), b"someone else's edit\n");
+
+    st.dialog = None;
+    st.handle_submit(Submit::DiffSaveForce(true)).await;
+    assert!(st.diffview.is_none(), "closed once saved");
+    assert_eq!(std::fs::read(&l).unwrap(), b"one\nTWO\n");
+    std::fs::remove_dir_all(&dir).ok();
+}

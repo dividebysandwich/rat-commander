@@ -191,6 +191,9 @@ pub enum Submit {
     EditorDiscardQuit,
     /// Confirmed F2 save in the editor (no quit).
     EditorSave,
+    /// Save the editor's file although it changed on disk since it was read
+    /// (and close the editor afterwards when `true`).
+    EditorSaveForce(bool),
     /// "Save as" target chosen for the editor: write the buffer to this path.
     EditorSaveAs(std::path::PathBuf),
     /// A path chosen in the editor's file browser for one of the File menu's
@@ -228,6 +231,9 @@ pub enum Submit {
     DiffSave,
     /// Close the file-comparison view, saving changes first.
     DiffSaveQuit,
+    /// Save the comparison's changed files although one changed on disk since
+    /// it was read (and close the view afterwards when `true`).
+    DiffSaveForce(bool),
     /// Close the file-comparison view, discarding changes.
     DiffDiscardQuit,
     /// Select/unselect files by pattern with options.

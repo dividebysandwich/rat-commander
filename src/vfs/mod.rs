@@ -250,6 +250,22 @@ pub trait Vfs: Send + Sync {
     async fn open_read(&self, path: &VfsPath) -> Result<BoxRead>;
     async fn open_write(&self, path: &VfsPath, meta: WriteMeta) -> Result<BoxWrite>;
 
+    /// Replace a whole file's contents (an editor's save). By default the file
+    /// is opened for writing and written; a backend that can swap a finished
+    /// copy into place (see [`crate::util::atomic`]) does that instead, so a
+    /// failure part way never leaves the file cut short.
+    async fn replace_file(&self, path: &VfsPath, data: &[u8]) -> Result<()> {
+        use tokio::io::AsyncWriteExt;
+        let mut w = self.open_write(path, WriteMeta::default()).await?;
+        w.write_all(data).await?;
+        // `shutdown()` (not just `flush()`) is what finalizes the write: for the
+        // remote backends the writer is a pipe whose flush only pushes bytes
+        // into the channel, while closing the pipe and awaiting the upload's
+        // result — and any error it carries — happens on shutdown.
+        w.shutdown().await?;
+        Ok(())
+    }
+
     async fn mkdir(&self, path: &VfsPath) -> Result<()>;
     async fn remove_file(&self, path: &VfsPath) -> Result<()>;
     async fn remove_dir(&self, path: &VfsPath) -> Result<()>;

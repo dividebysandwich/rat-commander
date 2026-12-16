@@ -558,6 +558,25 @@ impl ConfirmDialog {
         )
     }
 
+    /// The file about to be saved was changed on disk by something else since
+    /// it was read: saving would throw that change away.
+    pub fn changed_on_disk(what: &str, overwrite: Submit) -> Self {
+        let mut d = Self::yes_no(
+            "File changed on disk",
+            format!(
+                "{what} has been changed on disk since it was opened. Saving now replaces \
+                 those changes with yours. Save anyway?"
+            ),
+            overwrite,
+            "Overwrite",
+            "Cancel",
+            None,
+        );
+        d.danger = true;
+        d.focus = 1;
+        d
+    }
+
     /// Confirm an explicit F2 save in the file-comparison view.
     pub fn save_diff() -> Self {
         Self::yes_no(

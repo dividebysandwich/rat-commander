@@ -950,7 +950,11 @@ impl AppState {
                         // Saving still targets the original (remote) path.
                         match std::fs::read(&temp) {
                             Ok(bytes) => {
+                                // What the file looks like on its server now, to
+                                // notice a change there before saving over it.
+                                let stamp = self.disk_stamp_now(&orig_path).await;
                                 let mut ed = EditorState::from_bytes(name, orig_path, &bytes);
+                                ed.set_disk_stamp(Some(stamp));
                                 self.prepare_editor(&mut ed);
                                 // No-op for remote paths (keys aren't stable), but
                                 // keeps every editor-open site uniform.

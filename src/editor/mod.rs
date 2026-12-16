@@ -16,7 +16,7 @@ mod sheet;
 mod template;
 
 use crate::config::{EditorOptions, WrapMode};
-use crate::vfs::VfsPath;
+use crate::vfs::{VfsEntry, VfsPath};
 use buffer::EditorBuffer;
 use menu::{EditorAction, EditorMenu};
 use ratatui::crossterm::event::{
@@ -195,6 +195,50 @@ pub struct EditorState {
     insp: inspector::InspectorState,
     /// The encoding the file was read in, and is written back in.
     encoding: encoding::TextEncoding,
+    /// What the file on disk looked like when it was read (or last saved), to
+    /// notice a change made by someone else before saving over it. `None`:
+    /// not known (nothing is checked); `Some(None)`: there was no file.
+    disk: Option<Option<DiskStamp>>,
+}
+
+/// A file's size and modification time: enough to notice that it changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskStamp {
+    pub size: u64,
+    pub mtime: Option<std::time::SystemTime>,
+}
+
+impl DiskStamp {
+    pub fn of_entry(e: &VfsEntry) -> Self {
+        DiskStamp { size: e.size, mtime: e.mtime }
+    }
+
+    pub fn of_meta(m: &std::fs::Metadata) -> Self {
+        DiskStamp { size: m.len(), mtime: m.modified().ok() }
+    }
+
+    /// A local file's stamp (following a symlink), `None` when it is missing.
+    pub fn of_local(path: &std::path::Path) -> Option<Self> {
+        std::fs::metadata(path).ok().map(|m| Self::of_meta(&m))
+    }
+
+    /// Whether `now` is a different file version than `self` was (a time the
+    /// backend cannot report counts as unchanged).
+    pub fn differs(&self, now: &DiskStamp) -> bool {
+        self.size != now.size || matches!((self.mtime, now.mtime), (Some(a), Some(b)) if a != b)
+    }
+}
+
+/// Whether a file stamped `then` (see [`EditorState::disk_stamp`]) has
+/// changed by the time it is `now`.
+pub fn changed_on_disk(then: Option<Option<DiskStamp>>, now: Option<DiskStamp>) -> bool {
+    match (then, now) {
+        (Some(Some(a)), Some(b)) => a.differs(&b),
+        // There was no file, and now there is one.
+        (Some(None), Some(_)) => true,
+        // Not known, or gone (nothing to overwrite).
+        _ => false,
+    }
 }
 
 /// Above this size a file is opened straight into hex mode (text mode loads the
@@ -296,9 +340,27 @@ impl EditorState {
             tpl_area: Rect::default(),
             insp: inspector::InspectorState::default(),
             encoding: encoding::TextEncoding::Utf8,
+            disk: None,
         };
+        ed.stamp_local();
         ed.detect_kind();
         ed
+    }
+
+    /// Note what a local file looks like on disk now (see `disk`). Other
+    /// backends are stamped by the app, which can reach them.
+    pub fn stamp_local(&mut self) {
+        self.disk = (self.path.is_plain_local() && !self.unnamed)
+            .then(|| DiskStamp::of_local(&self.path.path));
+    }
+
+    /// What the file looked like when it was read or last saved.
+    pub fn disk_stamp(&self) -> Option<Option<DiskStamp>> {
+        self.disk
+    }
+
+    pub fn set_disk_stamp(&mut self, stamp: Option<Option<DiskStamp>>) {
+        self.disk = stamp;
     }
 
     /// An editor on a file's raw bytes, read in whatever encoding they are in
@@ -384,6 +446,7 @@ impl EditorState {
     pub fn new_unnamed() -> Self {
         let mut ed = EditorState::new("[No Name]".to_string(), VfsPath::local_cwd(), "");
         ed.unnamed = true;
+        ed.disk = None;
         ed
     }
 
@@ -1499,6 +1562,8 @@ impl EditorState {
     pub fn load_text(&mut self, name: String, path: VfsPath, text: &str) {
         self.name = name;
         self.path = path;
+        self.unnamed = false;
+        self.stamp_local();
         self.buf = EditorBuffer::from_str(text);
         self.buf.set_group_undo(self.opts.group_undo);
         self.cursor = 0;
@@ -1507,7 +1572,6 @@ impl EditorState {
         self.left_col = 0;
         self.goal_col = None;
         self.dirty = false;
-        self.unnamed = false;
         self.clear_marks();
         self.bookmarks.clear();
         self.found_lines.clear();
@@ -1993,6 +2057,7 @@ impl EditorState {
                 let (text, enc) = encoding::decode(&data);
                 self.buf = EditorBuffer::from_str(&text);
                 self.set_encoding(enc);
+                self.stamp_local();
                 self.cursor = 0;
                 self.top_line = 0;
                 self.left_col = 0;

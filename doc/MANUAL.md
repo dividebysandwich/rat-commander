@@ -1512,6 +1512,15 @@ with the cursor put on it, rather than written as something else. File compare
 keeps each file's encoding the same way, and its line endings: a CRLF file is
 saved with CRLF. Control characters in a file are shown as `¿`.
 
+**Saving safely.** A save writes the new text to a temporary file beside the old
+one and swaps it in once complete, so a full disk or an I/O error leaves the
+file as it was rather than cut short (a symlink keeps pointing at the file;
+permissions and owner are kept; a file with other hard links, or in a folder
+that does not allow new files, is written in place). If the file was changed on
+disk by something else after you opened it, the save asks before replacing that
+change. File compare does the same, and closing it with *Save* keeps it open
+until the files are really saved.
+
 **Launching straight into the editor.** Open a file in the editor without going
 through the panels by starting the program as **`rc /edit <file>`** (a missing
 file opens an empty buffer so you can create it). Omit the filename entirely —

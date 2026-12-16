@@ -1000,23 +1000,23 @@ async fn fetch_to_temp(
     Ok(true)
 }
 
-/// Write all bytes to a file, truncating/creating it.
+/// Replace a file's contents with `data` (creating it), the way its backend
+/// does that most safely — see [`Vfs::replace_file`].
 async fn write_file(
     backend: &std::sync::Arc<dyn Vfs>,
     path: &VfsPath,
     data: &[u8],
 ) -> crate::util::Result<()> {
-    use tokio::io::AsyncWriteExt;
-    let mut w = backend.open_write(path, crate::vfs::WriteMeta::default()).await?;
-    w.write_all(data).await?;
-    // `shutdown()` (not just `flush()`) is what finalizes the write: for the
-    // remote backends the writer is a pipe whose flush only pushes bytes into the
-    // channel, while closing the pipe and awaiting the upload's result — and any
-    // error it carries — happens on shutdown. Without this an editor save over
-    // SFTP/SCP/FTP could report success while the upload was incomplete or failed.
-    // (Mirrors the copy engine's contract; see `src/ops/engine.rs` copy_file.)
-    w.shutdown().await?;
-    Ok(())
+    backend.replace_file(path, data).await
+}
+
+/// Write `data` to the local `path` (Save as, Copy to file) through a finished
+/// temporary copy, as [`write_file`] does for a local file.
+async fn write_local_file(path: &std::path::Path, data: Vec<u8>) -> std::io::Result<()> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || crate::util::atomic::replace_file(&path, &data))
+        .await
+        .map_err(std::io::Error::other)?
 }
 
 /// If the cursor is on a local archive file, the path to enter it at its root.

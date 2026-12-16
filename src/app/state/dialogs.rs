@@ -318,6 +318,7 @@ impl AppState {
             Submit::Quit => self.pending_quit = true,
             Submit::EditorSaveQuit => self.save_editor(true).await,
             Submit::EditorSave => self.save_editor(false).await,
+            Submit::EditorSaveForce(close_after) => self.save_editor_with(close_after, true).await,
             Submit::EditorGotoOffset(byte) => {
                 if let Some(ed) = self.editor.as_mut() {
                     ed.goto_byte(byte);
@@ -361,10 +362,20 @@ impl AppState {
                 }
             }
             Submit::EditorOptions(opts) => self.apply_editor_options(*opts),
-            Submit::DiffSave => self.save_diff().await,
+            Submit::DiffSave => {
+                self.save_diff(false, false).await;
+            }
+            // The view closes only once its changes are safely saved: a failed
+            // (or questioned) save keeps them on screen.
             Submit::DiffSaveQuit => {
-                self.save_diff().await;
-                self.diffview = None;
+                if self.save_diff(false, true).await {
+                    self.diffview = None;
+                }
+            }
+            Submit::DiffSaveForce(close_after) => {
+                if self.save_diff(true, close_after).await && close_after {
+                    self.diffview = None;
+                }
             }
             Submit::DiffDiscardQuit => self.diffview = None,
             Submit::EditorDiscardQuit => self.close_editor().await,

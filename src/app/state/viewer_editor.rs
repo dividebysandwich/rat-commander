@@ -296,7 +296,7 @@ impl AppState {
                     Ok(b) => b,
                     Err(msg) => return self.show_error(msg),
                 };
-                match tokio::fs::write(&path, &bytes).await {
+                match write_local_file(&path, bytes).await {
                     Ok(()) => self.reload_all().await,
                     Err(e) => self.show_error(format!("Cannot write file: {e}")),
                 }
@@ -918,8 +918,58 @@ impl AppState {
         });
     }
 
-    /// Persist the editor's contents to its file, optionally closing after.
+    /// Persist the editor's contents to its file, optionally closing after —
+    /// first asking, when the file has been changed by something else since it
+    /// was read, whether to save over that.
     pub(in crate::app::state) async fn save_editor(&mut self, close_after: bool) {
+        self.save_editor_with(close_after, false).await
+    }
+
+    /// [`Self::save_editor`]; `force` saves over a change on disk unasked.
+    pub(in crate::app::state) async fn save_editor_with(&mut self, close_after: bool, force: bool) {
+        let Some(ed) = self.editor.as_ref() else {
+            return;
+        };
+        if !force && !ed.is_unnamed() {
+            let (then, path, name) = (ed.disk_stamp(), ed.path.clone(), ed.name.clone());
+            if crate::editor::changed_on_disk(then, self.disk_stamp_now(&path).await) {
+                let overwrite = Submit::EditorSaveForce(close_after);
+                let what = format!("\"{name}\"");
+                self.dialog =
+                    Some(Dialog::Confirm(ConfirmDialog::changed_on_disk(&what, overwrite)));
+                return;
+            }
+        }
+        self.write_editor(close_after).await;
+        // Saved (or closed): what is on disk now is this editor's own version.
+        if let Some(ed) = self.editor.as_ref()
+            && !ed.dirty
+            && !ed.is_unnamed()
+        {
+            let path = ed.path.clone();
+            let now = self.disk_stamp_now(&path).await;
+            if let Some(ed) = self.editor.as_mut() {
+                ed.set_disk_stamp(Some(now));
+            }
+        }
+    }
+
+    /// What `path` looks like on disk now (`None`: not there, or no way to
+    /// tell). A local file is read the way the editor stamped it, following a
+    /// symlink.
+    pub(in crate::app::state) async fn disk_stamp_now(
+        &self,
+        path: &VfsPath,
+    ) -> Option<crate::editor::DiskStamp> {
+        if path.is_plain_local() {
+            return crate::editor::DiskStamp::of_local(&path.path);
+        }
+        let backend = self.registry.resolve(path).ok()?;
+        backend.stat(path).await.ok().map(|e| crate::editor::DiskStamp::of_entry(&e))
+    }
+
+    /// Write the editor's buffer to its file (see [`Self::save_editor`]).
+    async fn write_editor(&mut self, close_after: bool) {
         let Some(ed) = self.editor.as_ref() else {
             return;
         };
@@ -1041,7 +1091,7 @@ impl AppState {
             Some(Err(msg)) => return self.show_error(msg),
             None => return,
         };
-        match tokio::fs::write(&dest, &contents).await {
+        match write_local_file(&dest, contents).await {
             Ok(()) => {
                 let name = dest
                     .file_name()
@@ -1053,6 +1103,7 @@ impl AppState {
                     ed.path = new_path.clone();
                     ed.name = name;
                     ed.set_named(); // it now has a filename; future saves write in place
+                    ed.stamp_local();
                     ed.mark_saved();
                     ed.enable_syntax(dark); // re-detect syntax for the new name
                     ed.detect_kind(); // and whether it is now a table
@@ -1318,18 +1369,45 @@ impl AppState {
                 Err(e) => self.show_error(format!("Cannot compare: {e}")),
             };
         }
-        self.diffview = Some(DiffView::new(ln, lp, &ldata, rn, rp, &rdata));
+        let mut view = DiffView::new(ln, lp, &ldata, rn, rp, &rdata);
+        for path in view.paths() {
+            let now = self.disk_stamp_now(&path).await;
+            view.set_disk_stamp(&path, Some(now));
+        }
+        self.diffview = Some(view);
     }
 
-    /// Write the diff view's changed buffers back to disk.
-    pub(in crate::app::state) async fn save_diff(&mut self) {
+    /// Write the diff view's changed buffers back to disk; whether that
+    /// succeeded. Unless `force`, a file changed on disk since it was read is
+    /// not saved over without asking (`close_after` is what the question then
+    /// carries on to).
+    pub(in crate::app::state) async fn save_diff(
+        &mut self,
+        force: bool,
+        close_after: bool,
+    ) -> bool {
         let saves = match self.diffview.as_ref().map(|dv| dv.pending_saves()) {
             Some(Ok(saves)) => saves,
-            Some(Err(msg)) => return self.show_error(msg),
-            None => return,
+            Some(Err(msg)) => {
+                self.show_error(msg);
+                return false;
+            }
+            None => return false,
         };
         if saves.is_empty() {
-            return;
+            return true;
+        }
+        if !force {
+            for (path, _) in &saves {
+                let then = self.diffview.as_ref().and_then(|dv| dv.disk_stamp(path));
+                if crate::editor::changed_on_disk(then, self.disk_stamp_now(path).await) {
+                    let overwrite = Submit::DiffSaveForce(close_after);
+                    let what = format!("\"{}\"", path.file_name());
+                    self.dialog =
+                        Some(Dialog::Confirm(ConfirmDialog::changed_on_disk(&what, overwrite)));
+                    return false;
+                }
+            }
         }
         let mut ok = true;
         for (path, contents) in saves {
@@ -1347,10 +1425,19 @@ impl AppState {
             }
         }
         if ok {
+            for path in
+                [self.diffview.as_ref().map(|dv| dv.paths())].into_iter().flatten().flatten()
+            {
+                let now = self.disk_stamp_now(&path).await;
+                if let Some(dv) = self.diffview.as_mut() {
+                    dv.set_disk_stamp(&path, Some(now));
+                }
+            }
             if let Some(dv) = self.diffview.as_mut() {
                 dv.mark_saved();
             }
             self.reload_all().await;
         }
+        ok
     }
 }
