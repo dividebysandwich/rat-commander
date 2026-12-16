@@ -29,14 +29,13 @@ impl GitOutput {
 }
 
 /// Run `git -C <dir> <args>`, capturing stdout+stderr. A missing `git` binary is
-/// reported as a failed [`GitOutput`] rather than panicking.
+/// reported as a failed [`GitOutput`] rather than panicking. A read-only
+/// command runs without anything the repository's configuration names (see
+/// [`super::cmd`]). The child is killed if the task is aborted (Esc on the
+/// spinner), so a hung network op doesn't linger as an orphan.
 pub async fn run_text(dir: &Path, args: &[String]) -> GitOutput {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
-    cmd.stdin(std::process::Stdio::null());
-    // Kill the git child if the task is aborted (Esc on the spinner), so a hung
-    // network op against an unreachable remote doesn't linger as an orphan.
-    cmd.kill_on_drop(true);
+    let mut cmd = super::cmd::command(dir, super::cmd::Trust::of(args)).await;
+    cmd.args(args);
     let out = match cmd.output().await {
         Ok(o) => o,
         Err(e) => return GitOutput::failed(format!("cannot run git: {e}")),
@@ -76,12 +75,11 @@ pub async fn apply_patch(dir: &Path, patch: &str, cached: bool, reverse: bool) -
     args.push("--whitespace=nowarn".into());
     args.push("-".into());
 
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(&args);
+    let mut cmd = super::cmd::command(dir, super::cmd::Trust::Act).await;
+    cmd.args(&args);
     cmd.stdin(std::process::Stdio::piped());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
-    cmd.kill_on_drop(true);
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,
@@ -365,7 +363,7 @@ pub fn stash_drop_args(reference: &str) -> Vec<String> {
 
 /// `git stash show -p` — the diff a stash holds, for the picker's Enter.
 pub fn stash_show_args(reference: &str) -> Vec<String> {
-    argv(&["stash", "show", "-p", "--stat", reference])
+    argv(&["stash", "show", "--no-ext-diff", "--no-textconv", "-p", "--stat", reference])
 }
 
 /// Parse `stash_list_args` output. A line git did not format as expected is

@@ -2498,6 +2498,15 @@ When a panel is showing a directory inside a **Git working tree**, Rat Commander
 reads its VCS status in the background (so even a large repository stays
 responsive) and surfaces it in the listing and on the border.
 
+**Safe to browse untrusted folders.** A repository's own configuration can name
+programs for git to run (an fsmonitor hook, filters, textconv and diff drivers,
+hooks). Everything Rat Commander runs on its own — the status scan, the Details
+activity, blame, the history browser, the menu's Status and Log — switches those
+off, so browsing into an unpacked archive or a copied folder runs nothing it
+names. Settings from your own global or system git configuration (a git-lfs
+filter, say) still apply. Actions you choose from the Git menu (add, commit,
+checkout, pull, push, …) run exactly as they would in a shell, hooks included.
+
 **Per-file status.** Each entry's leading marker is replaced by a coloured status
 glyph when git has something to say about it:
 

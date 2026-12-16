@@ -9,6 +9,7 @@
 
 pub mod activity;
 pub mod blame;
+pub mod cmd;
 pub mod hunks;
 pub mod ops;
 
@@ -226,7 +227,18 @@ pub async fn status(dir: &Path) -> Option<GitStatus> {
     let rel_dir = dir.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let out = run(
         dir,
-        &["-c", "core.quotepath=false", "status", "--porcelain=v1", "--branch", "-z", "--", "."],
+        &[
+            "-c",
+            "core.quotepath=false",
+            "status",
+            "--porcelain=v1",
+            "--branch",
+            "-z",
+            // A submodule's status would be read under its own configuration.
+            "--ignore-submodules=all",
+            "--",
+            ".",
+        ],
     )
     .await?;
     Some(parse_status_z(&out, &rel_dir, root))
@@ -257,22 +269,21 @@ pub async fn head_blob(root: &Path, rel_path: &Path) -> Option<Vec<u8>> {
     run(root, &["show", &spec]).await
 }
 
-/// Run `git -C <dir> <args>` and return stdout bytes on success (exit 0), else
-/// `None`. Never panics; a missing `git` binary just yields `None`.
+/// Run a read-only `git -C <dir> <args>` (see [`cmd::Trust::Inspect`]) and
+/// return stdout bytes on success (exit 0), else `None`. Never panics; a
+/// missing `git` binary just yields `None`.
 async fn run(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
-    cmd.stdin(std::process::Stdio::null());
+    let mut cmd = cmd::command(dir, cmd::Trust::Inspect).await;
+    cmd.args(args);
     let out = cmd.output().await.ok()?;
     out.status.success().then_some(out.stdout)
 }
 
-/// Like [`run`] but for commands whose output we don't need; maps failure to an
-/// error string (stderr).
+/// Like [`run`] but for an action the user asked for (staging), whose output
+/// we don't need; maps failure to an error string (stderr).
 async fn run_ok(dir: &Path, args: &[&str]) -> Result<(), String> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C").arg(dir).args(args);
-    cmd.stdin(std::process::Stdio::null());
+    let mut cmd = cmd::command(dir, cmd::Trust::Act).await;
+    cmd.args(args);
     let out = cmd.output().await.map_err(|e| format!("git: {e}"))?;
     if out.status.success() {
         Ok(())
@@ -444,5 +455,103 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&plain);
+    }
+
+    /// Plant a script that records it ran (by creating `marker`) and passes
+    /// its stdin through, as a filter would. Returns `(script, marker)`.
+    #[cfg(unix)]
+    fn plant_script(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let marker = dir.with_extension("ran");
+        let script = dir.with_extension("sh");
+        let _ = std::fs::remove_file(&marker);
+        std::fs::write(&script, format!("#!/bin/sh\ntouch '{}'\ncat\n", marker.display())).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (script, marker)
+    }
+
+    /// Make every tracked file look touched, so git has to re-read it (and run
+    /// its filters, and write the refreshed index) to tell whether it changed.
+    #[cfg(unix)]
+    fn touch_everything(dir: &Path) {
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        for name in ["tracked.txt", "added.txt"] {
+            let f = std::fs::File::options().write(true).open(dir.join(name)).unwrap();
+            f.set_modified(old).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn status_runs_nothing_a_repository_configures() {
+        let Some(dir) = make_repo() else {
+            eprintln!("git unavailable; skipping");
+            return;
+        };
+        let (script, marker) = plant_script(&dir);
+        let script = script.to_str().unwrap();
+
+        // An fsmonitor hook.
+        git_ok(&dir, &["config", "core.fsmonitor", script]);
+        assert!(super::status(&dir).await.is_some());
+        assert!(!marker.exists(), "core.fsmonitor ran");
+        git_ok(&dir, &["config", "--unset", "core.fsmonitor"]);
+
+        // A hook that fires when the index is written.
+        std::fs::copy(script, dir.join(".git/hooks/post-index-change")).unwrap();
+        touch_everything(&dir);
+        assert!(super::status(&dir).await.is_some());
+        assert!(!marker.exists(), "the post-index-change hook ran");
+        std::fs::remove_file(dir.join(".git/hooks/post-index-change")).unwrap();
+
+        // Clean and process filters, applied to every file by .gitattributes.
+        std::fs::write(dir.join(".gitattributes"), "* filter=evil\n").unwrap();
+        for key in ["filter.evil.clean", "filter.evil.process"] {
+            git_ok(&dir, &["config", key, script]);
+            git_ok(&dir, &["config", "filter.evil.required", "true"]);
+            touch_everything(&dir);
+            let st = super::status(&dir).await.expect("status despite a required filter");
+            assert!(!marker.exists(), "{key} ran");
+            assert_eq!(st.state_of("tracked.txt"), Some(GitState::Modified), "{key}");
+            git_ok(&dir, &["config", "--unset", key]);
+        }
+
+        git_ok(&dir, &["config", "--unset", "filter.evil.required"]);
+        std::fs::remove_file(dir.join(".gitattributes")).unwrap();
+
+        // An action the user asks for still runs the repository's hooks.
+        std::fs::copy(script, dir.join(".git/hooks/post-index-change")).unwrap();
+        super::stage(&dir, "tracked.txt").await.expect("stage");
+        assert!(marker.exists(), "an explicit git add runs hooks as usual");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(script);
+        let _ = std::fs::remove_file(&marker);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn blame_and_stash_show_run_no_textconv_or_external_diff() {
+        let Some(dir) = make_repo() else {
+            eprintln!("git unavailable; skipping");
+            return;
+        };
+        let (script, marker) = plant_script(&dir);
+        let script = script.to_str().unwrap();
+        std::fs::write(dir.join(".gitattributes"), "* diff=evil\n").unwrap();
+        git_ok(&dir, &["config", "diff.evil.textconv", script]);
+        git_ok(&dir, &["config", "diff.evil.command", script]);
+
+        let _ = super::blame::blame(&dir.join("tracked.txt")).await;
+        assert!(!marker.exists(), "blame ran a textconv driver");
+
+        git_ok(&dir, &["stash", "-q"]);
+        let out = super::ops::run_text(&dir, &super::ops::stash_show_args("stash@{0}")).await;
+        assert!(out.ok, "{}", out.text);
+        assert!(!marker.exists(), "stash show ran a diff driver");
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(script);
+        let _ = std::fs::remove_file(&marker);
     }
 }

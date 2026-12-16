@@ -41,7 +41,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
-use tokio::process::Command;
 
 /// Pipe capacity for streaming a blob out of `cat-file` (bounded memory, so a
 /// huge blob in history costs a window rather than its whole length).
@@ -166,17 +165,12 @@ fn container_of(path: &VfsPath) -> Result<&PathBuf> {
 
 /// Run a `git` command in `dir` and return its stdout, or a readable error.
 async fn git_output(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .await
-        .map_err(|e| match e.kind() {
+    let out = crate::git::cmd::browse_command(dir).await.args(args).output().await.map_err(
+        |e| match e.kind() {
             std::io::ErrorKind::NotFound => Error::other("git is not installed"),
             _ => Error::other(format!("git {}: {e}", args.first().copied().unwrap_or(""))),
-        })?;
+        },
+    )?;
     if !out.status.success() {
         let msg = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let what = args.first().copied().unwrap_or("git");
@@ -507,14 +501,11 @@ impl Vfs for GitFs {
         // pathspec quoting rule, and streamed rather than buffered so a very
         // large blob costs a pipe window instead of its own length.
         Ok(pipe_download(PIPE_CAP, move |mut w| async move {
-            let mut ch = Command::new("git")
-                .arg("-C")
-                .arg(&dir)
+            let mut ch = crate::git::cmd::browse_command(&dir)
+                .await
                 .args(["cat-file", "blob", &oid])
-                .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
-                .kill_on_drop(true)
                 .spawn()?;
             let mut out =
                 ch.stdout.take().ok_or_else(|| std::io::Error::other("git cat-file: no pipe"))?;

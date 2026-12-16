@@ -6,7 +6,6 @@
 
 use std::path::Path;
 use std::process::Stdio;
-use tokio::process::Command;
 
 /// Week columns in a full calendar: a year, and the week in progress.
 pub const WEEKS: usize = 53;
@@ -82,9 +81,8 @@ pub fn today() -> i64 {
 /// not in a work tree or git can't be run.
 pub async fn activity(dir: &Path, names: &[String], today: i64) -> Option<Activity> {
     let since = Activity::empty(today).start * DAY;
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    let out = super::cmd::command(dir, super::cmd::Trust::Inspect)
+        .await
         .arg("log")
         .arg(format!("--since=@{since}"))
         .arg("--format=%at")
@@ -92,9 +90,7 @@ pub async fn activity(dir: &Path, names: &[String], today: i64) -> Option<Activi
         .args(names)
         // A file named `*.rs` is a file, not a pattern.
         .env("GIT_LITERAL_PATHSPECS", "1")
-        .stdin(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
         .output()
         .await
         .ok()?;

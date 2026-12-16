@@ -6,8 +6,6 @@
 //! means scrolling never waits on git again.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use tokio::process::Command;
 
 /// The object id git gives lines that are not committed yet.
 const UNCOMMITTED: &str = "0000000000000000000000000000000000000000";
@@ -87,13 +85,10 @@ pub async fn blame(path: &Path) -> Result<Blame, String> {
     };
     // Run from the file's own directory with its bare name, so a path reached
     // through a symlink never has to be made relative to git's canonical root.
-    let out = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(["blame", "--porcelain", "--"])
+    let out = super::cmd::browse_command(dir)
+        .await
+        .args(["blame", "--no-textconv", "--porcelain", "--"])
         .arg(name)
-        .stdin(Stdio::null())
-        .kill_on_drop(true)
         .output()
         .await
         .map_err(|e| match e.kind() {
@@ -225,8 +220,8 @@ mod tests {
             .env("GIT_COMMITTER_EMAIL", "ada@example.com")
             .env("GIT_AUTHOR_DATE", date)
             .env("GIT_COMMITTER_DATE", date)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
     }

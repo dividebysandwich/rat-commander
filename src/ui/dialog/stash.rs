@@ -229,7 +229,7 @@ mod tests {
         assert_eq!(args_of(d.handle_key(key('a'))), ["stash", "apply", "stash@{1}"]);
         assert_eq!(
             args_of(d.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE))),
-            ["stash", "show", "-p", "--stat", "stash@{1}"]
+            ["stash", "show", "--no-ext-diff", "--no-textconv", "-p", "--stat", "stash@{1}"]
         );
     }
 
