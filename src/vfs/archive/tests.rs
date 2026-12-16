@@ -1121,3 +1121,213 @@ async fn a_file_that_is_not_a_package_is_refused() {
     assert!(formats::list_entries(ArchiveFormat::Rpm, &fake_rpm).is_err());
     assert!(formats::list_entries(ArchiveFormat::Deb, &fake_deb).is_err());
 }
+
+// ---------------------------------------------------------------------------
+// Links and owners
+// ---------------------------------------------------------------------------
+
+/// A tar holding a directory, a file owned by alice (1000:1000), a symlink to
+/// that file and a hard link to it.
+fn linked_tar(path: &Path) {
+    let mut b = tar::Builder::new(Vec::new());
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(tar::EntryType::Directory);
+    h.set_mode(0o755);
+    h.set_size(0);
+    b.append_data(&mut h, "dir/", std::io::empty()).unwrap();
+
+    let mut h = tar::Header::new_gnu();
+    h.set_mode(0o640);
+    h.set_uid(1000);
+    h.set_gid(1000);
+    h.set_username("alice").unwrap();
+    h.set_groupname("staff").unwrap();
+    h.set_size(5);
+    b.append_data(&mut h, "dir/file.txt", &b"hello"[..]).unwrap();
+
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(tar::EntryType::Symlink);
+    h.set_mode(0o777);
+    h.set_size(0);
+    b.append_link(&mut h, "dir/link", "file.txt").unwrap();
+
+    let mut h = tar::Header::new_gnu();
+    h.set_entry_type(tar::EntryType::Link);
+    h.set_mode(0o640);
+    h.set_size(0);
+    b.append_link(&mut h, "dir/hard", "dir/file.txt").unwrap();
+
+    let bytes = b.into_inner().unwrap();
+    match ArchiveFormat::from_path(path).unwrap() {
+        ArchiveFormat::Tar => std::fs::write(path, bytes).unwrap(),
+        ArchiveFormat::TarGz => {
+            let mut enc = flate2::write::GzEncoder::new(
+                std::fs::File::create(path).unwrap(),
+                flate2::Compression::default(),
+            );
+            std::io::Write::write_all(&mut enc, &bytes).unwrap();
+            enc.finish().unwrap();
+        }
+        other => panic!("not a tar: {other:?}"),
+    }
+}
+
+/// The raw entries of a tar on disk: path → (type, link name, uid, user name,
+/// content).
+type RawTar = HashMap<String, (tar::EntryType, Option<String>, u64, String, Vec<u8>)>;
+
+fn raw_tar(path: &Path) -> RawTar {
+    let file = std::fs::File::open(path).unwrap();
+    let reader: Box<dyn std::io::Read> = match ArchiveFormat::from_path(path).unwrap() {
+        ArchiveFormat::TarGz => Box::new(flate2::read::GzDecoder::new(file)),
+        _ => Box::new(file),
+    };
+    let mut ar = tar::Archive::new(reader);
+    let mut out = RawTar::new();
+    for e in ar.entries().unwrap() {
+        let mut e = e.unwrap();
+        let path = e.path().unwrap().to_string_lossy().trim_end_matches('/').to_string();
+        let h = e.header().clone();
+        let link = e.link_name().unwrap().map(|l| l.to_string_lossy().into_owned());
+        let user = h.username().ok().flatten().unwrap_or_default().to_string();
+        let mut data = Vec::new();
+        std::io::Read::read_to_end(&mut e, &mut data).unwrap();
+        out.insert(path, (h.entry_type(), link, h.uid().unwrap_or(0), user, data));
+    }
+    out
+}
+
+#[tokio::test]
+async fn tar_links_are_read_as_links_and_copied_out_as_links() {
+    for ext in ["tar", "tar.gz"] {
+        let s = Scratch::new(&format!("tarlinks-{ext}"));
+        let c = s.path(&format!("links.{ext}"));
+        linked_tar(&c);
+        let fs = ArchiveFs::new();
+
+        let link = fs.stat(&at(&c, "/dir/link")).await.unwrap();
+        assert_eq!(link.kind, VfsKind::Symlink, ".{ext}");
+        assert_eq!(link.symlink_target.as_deref(), Some("file.txt"), ".{ext}");
+        // A hard link reads as the content it shares.
+        assert_eq!(fs.stat(&at(&c, "/dir/hard")).await.unwrap().size, 5, ".{ext}");
+        assert_eq!(read(&fs, &c, "/dir/hard").await, b"hello", ".{ext}");
+
+        // Copied out, the link is a link and the hard link has its content.
+        let out = s.dir("out");
+        let src_fs: Arc<dyn Vfs> = Arc::new(ArchiveFs::new());
+        let dst_fs: Arc<dyn Vfs> = Arc::new(crate::vfs::local::LocalFs::new());
+        let (tx, _rx) = crate::util::async_bridge::channel();
+        let (_reply_tx, reply_rx) = tokio::sync::mpsc::channel(1);
+        let req = crate::ops::OpRequest {
+            kind: crate::ops::OpKind::Copy,
+            src_fs,
+            sources: vec![at(&c, "/dir")],
+            dst_fs: Some(dst_fs),
+            dst_dir: Some(VfsPath::local(&out)),
+            dst_name: None,
+            overwrite_all: true,
+            steps: Vec::new(),
+        };
+        let outcome =
+            crate::ops::engine::run(1, req, tx, crate::ops::CancelToken::new(), reply_rx).await;
+        assert!(matches!(outcome, crate::ops::progress::TaskOutcome::Done), "{outcome:?}");
+        assert_eq!(std::fs::read_link(out.join("dir/link")).unwrap(), Path::new("file.txt"));
+        assert_eq!(std::fs::read(out.join("dir/hard")).unwrap(), b"hello", ".{ext}");
+    }
+}
+
+#[tokio::test]
+async fn a_tar_rebuild_keeps_links_and_owners() {
+    for ext in ["tar", "tar.gz"] {
+        let s = Scratch::new(&format!("tarkeep-{ext}"));
+        let c = s.path(&format!("keep.{ext}"));
+        linked_tar(&c);
+        let fs = ArchiveFs::new();
+
+        // Any change rebuilds the whole archive.
+        fs.rename(&at(&c, "/dir/link"), &at(&c, "/dir/link2")).await.unwrap();
+        let raw = raw_tar(&c);
+        let (kind, link, _, _, _) = &raw["dir/link2"];
+        assert_eq!((*kind, link.as_deref()), (tar::EntryType::Symlink, Some("file.txt")), ".{ext}");
+        let (kind, link, _, _, _) = &raw["dir/hard"];
+        assert_eq!(
+            (*kind, link.as_deref()),
+            (tar::EntryType::Link, Some("dir/file.txt")),
+            ".{ext}"
+        );
+        let (kind, _, uid, user, data) = &raw["dir/file.txt"];
+        assert_eq!((*kind, *uid, user.as_str()), (tar::EntryType::Regular, 1000, "alice"));
+        assert_eq!(data, b"hello");
+
+        // Replacing the file's content keeps its owner.
+        let mut w = fs.open_write(&at(&c, "/dir/file.txt"), WriteMeta::default()).await.unwrap();
+        w.write_all(b"HELLO").await.unwrap();
+        w.shutdown().await.unwrap();
+        drop(w);
+        let raw = raw_tar(&c);
+        let (_, _, uid, user, data) = &raw["dir/file.txt"];
+        assert_eq!((*uid, user.as_str(), data.as_slice()), (1000, "alice", &b"HELLO"[..]));
+
+        // Removing the file the hard link shares content with turns the link
+        // into a file of its own rather than losing what it held.
+        fs.remove_file(&at(&c, "/dir/file.txt")).await.unwrap();
+        let raw = raw_tar(&c);
+        let (kind, _, _, _, data) = &raw["dir/hard"];
+        assert_eq!(*kind, tar::EntryType::Regular, ".{ext}");
+        assert_eq!(data, b"HELLO", ".{ext}");
+    }
+}
+
+#[tokio::test]
+async fn a_zip_symlink_stays_a_symlink_through_a_rebuild() {
+    let s = Scratch::new("ziplink");
+    let c = s.path("links.zip");
+    {
+        let mut zw = zip::ZipWriter::new(std::fs::File::create(&c).unwrap());
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("file.txt", opts).unwrap();
+        std::io::Write::write_all(&mut zw, b"hello").unwrap();
+        zw.add_symlink("link", "file.txt", opts).unwrap();
+        zw.finish().unwrap();
+    }
+    let fs = ArchiveFs::new();
+    let link = fs.stat(&at(&c, "/link")).await.unwrap();
+    assert_eq!((link.kind, link.symlink_target.as_deref()), (VfsKind::Symlink, Some("file.txt")));
+
+    s.file("extra/other.txt", b"other");
+    add_to_archive(&c, "/", &[s.path("extra/other.txt")]).unwrap();
+    let mut za = zip::ZipArchive::new(std::fs::File::open(&c).unwrap()).unwrap();
+    assert!(za.by_name("link").unwrap().is_symlink(), "still a symlink after the rebuild");
+}
+
+/// A pax global header (as `git archive` writes) is archive-wide settings, not
+/// a member: it is not listed, and a rebuild writes it back as it was.
+#[tokio::test]
+async fn a_pax_global_header_is_kept_but_not_listed() {
+    let s = Scratch::new("paxglobal");
+    let c = s.path("git.tar");
+    {
+        let mut b = tar::Builder::new(std::fs::File::create(&c).unwrap());
+        let record = b"52 comment=0123456789abcdef0123456789abcdef01234567\n";
+        let mut h = tar::Header::new_ustar();
+        h.set_entry_type(tar::EntryType::XGlobalHeader);
+        h.set_path("pax_global_header").unwrap();
+        h.set_size(record.len() as u64);
+        h.set_mode(0o666);
+        h.set_cksum();
+        b.append(&h, &record[..]).unwrap();
+        let mut h = tar::Header::new_ustar();
+        h.set_size(2);
+        h.set_mode(0o644);
+        b.append_data(&mut h, "a.txt", &b"hi"[..]).unwrap();
+        b.into_inner().unwrap();
+    }
+    let fs = ArchiveFs::new();
+    assert_eq!(names(&fs, &c, "/").await, ["a.txt"]);
+    fs.rename(&at(&c, "/a.txt"), &at(&c, "/b.txt")).await.unwrap();
+    assert_eq!(names(&fs, &c, "/").await, ["b.txt"]);
+    let mut ar = tar::Archive::new(std::fs::File::open(&c).unwrap());
+    let kinds: Vec<tar::EntryType> =
+        ar.entries().unwrap().map(|e| e.unwrap().header().entry_type()).collect();
+    assert_eq!(kinds, [tar::EntryType::XGlobalHeader, tar::EntryType::Regular]);
+}

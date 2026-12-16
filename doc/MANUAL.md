@@ -2025,6 +2025,14 @@ stepped into. An `.rpm` shows its payload directly. Packages built by rpm 4.14
 and later keep every file name, mode and size in the package header rather than
 in the payload; both that shape and the older one are read.
 
+**Links and owners.** A symbolic link in a tar (or a zip, or a `.deb`) shows as
+a link and is copied out as one; a hard link reads as the content it shares.
+Changing an archive rewrites it, and every member keeps what it had: its type
+(a link stays a link), its owner and group, its permissions and time. A tar's
+archive-wide header (the commit id `git archive` stores) is kept too. Removing
+the file a hard link shares its content with turns the link into a file of its
+own rather than losing that content.
+
 **Read-only formats.** RAR archives, plain `.zst`, `.deb` and `.rpm` can be
 browsed and extracted but not created or modified: no tool can create RAR; a
 plain `.zst` holds a single stream with nowhere to put a second file; rebuilding

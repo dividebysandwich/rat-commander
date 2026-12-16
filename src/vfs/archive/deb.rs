@@ -103,6 +103,7 @@ pub(super) fn list_deb(container: &Path) -> Result<Vec<RawEntry>> {
             size: data.len() as u64,
             mtime: None,
             mode: None,
+            link: None,
         });
     }
     if let Some(m) = &deb.control {
@@ -114,6 +115,7 @@ pub(super) fn list_deb(container: &Path) -> Result<Vec<RawEntry>> {
             size: 0,
             mtime: None,
             mode: None,
+            link: None,
         });
         for e in tar_of(container, m)?.entries().map_err(super::formats::io)? {
             let e = e.map_err(super::formats::io)?;
@@ -150,6 +152,7 @@ fn raw_from_tar<R: Read>(e: &tar::Entry<'_, R>, path: String) -> RawEntry {
             .ok()
             .and_then(|s| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_secs(s))),
         mode: h.mode().ok(),
+        link: super::formats::tar_symlink(e),
     }
 }
 
@@ -210,7 +213,15 @@ pub(super) fn read_deb_all(container: &Path) -> Result<Vec<FullEntry>> {
             if !is_dir {
                 e.read_to_end(&mut data)?;
             }
-            out.push(FullEntry { path: format!("{prefix}{norm}"), is_dir, data, mtime, mode });
+            out.push(FullEntry {
+                path: format!("{prefix}{norm}"),
+                is_dir,
+                data,
+                mtime,
+                mode,
+                link: None,
+                tar_header: None,
+            });
         }
     }
     Ok(out)

@@ -35,6 +35,8 @@ struct ChildMeta {
     size: u64,
     mtime: Option<SystemTime>,
     mode: Option<u32>,
+    /// Where a symlink member points.
+    link: Option<String>,
 }
 
 /// Identity of the container file a tree was built from. Both halves are
@@ -90,7 +92,7 @@ impl ArchiveTree {
             mode: c.mode,
             uid: None,
             gid: None,
-            symlink_target: None,
+            symlink_target: c.link.clone(),
             symlink_broken: false,
             symlink_dir: false,
         }
@@ -528,8 +530,10 @@ fn insert_path(dirs: &mut HashMap<String, Vec<ChildMeta>>, entry: &RawEntry) {
     let mut parent = "/".to_string();
     for (i, comp) in comps.iter().enumerate() {
         let is_last = i + 1 == comps.len();
-        // Only the last component can be a file; every prefix is a directory.
+        // Only the last component can be a file (or a link); every prefix is a
+        // directory.
         let as_dir = !is_last || entry.is_dir;
+        let leaf_kind = if entry.link.is_some() { VfsKind::Symlink } else { VfsKind::File };
         let child_norm =
             if parent == "/" { format!("/{comp}") } else { format!("{parent}/{comp}") };
 
@@ -537,14 +541,20 @@ fn insert_path(dirs: &mut HashMap<String, Vec<ChildMeta>>, entry: &RawEntry) {
         let is_dir = match list.iter_mut().find(|c| c.name == *comp) {
             Some(existing) => {
                 if as_dir {
+                    // Something lives under this name, so it is a directory —
+                    // even if a member also called it a link, which would
+                    // otherwise send a copy of its contents through the link.
                     existing.kind = VfsKind::Dir;
                     existing.size = 0;
+                    existing.link = None;
                 }
                 if is_last {
                     existing.mtime = entry.mtime.or(existing.mtime);
                     existing.mode = entry.mode.or(existing.mode);
-                    if existing.kind == VfsKind::File {
+                    if !existing.kind.is_dir() {
+                        existing.kind = leaf_kind;
                         existing.size = entry.size;
+                        existing.link = entry.link.clone();
                     }
                 }
                 existing.kind.is_dir()
@@ -552,10 +562,11 @@ fn insert_path(dirs: &mut HashMap<String, Vec<ChildMeta>>, entry: &RawEntry) {
             None => {
                 list.push(ChildMeta {
                     name: (*comp).to_string(),
-                    kind: if as_dir { VfsKind::Dir } else { VfsKind::File },
+                    kind: if as_dir { VfsKind::Dir } else { leaf_kind },
                     size: if as_dir { 0 } else { entry.size },
                     mtime: is_last.then_some(entry.mtime).flatten(),
                     mode: is_last.then_some(entry.mode).flatten(),
+                    link: if as_dir { None } else { entry.link.clone() },
                 });
                 as_dir
             }
@@ -758,12 +769,20 @@ fn write_member(
         } else {
             data
         };
+        // A regular file that is replaced keeps its tar header — its owner
+        // and group — rather than becoming root's.
+        let header = entries
+            .iter()
+            .rev()
+            .find(|e| normalize(&e.path) == inner)
+            .and_then(|e| e.tar_header.clone())
+            .filter(|h| h.entry_type().is_file());
         // The writers keep a replaced member's original position, so pushing is
         // an overwrite in place rather than a move to the end.
-        entries.push(
-            FullEntry::file(inner, data)
-                .with_meta(Some(mtime.unwrap_or_else(SystemTime::now)), mode),
-        );
+        let mut member = FullEntry::file(inner, data)
+            .with_meta(Some(mtime.unwrap_or_else(SystemTime::now)), mode);
+        member.tar_header = header;
+        entries.push(member);
         Ok(true)
     })
 }

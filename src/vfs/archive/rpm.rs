@@ -277,6 +277,7 @@ pub(super) fn list_rpm(container: &Path) -> Result<Vec<RawEntry>> {
                 size: m.size,
                 mtime: m.mtime,
                 mode: Some(mode),
+                link: None,
             });
         }
         Ok(true)
@@ -304,7 +305,15 @@ pub(super) fn read_rpm_all(container: &Path) -> Result<Vec<FullEntry>> {
     walk(container, &p, true, |m, data| {
         let (is_dir, mode) = (m.is_dir(), m.permissions());
         if m.path != "/" {
-            out.push(FullEntry { path: m.path, is_dir, data, mtime: m.mtime, mode: Some(mode) });
+            out.push(FullEntry {
+                path: m.path,
+                is_dir,
+                data,
+                mtime: m.mtime,
+                mode: Some(mode),
+                link: None,
+                tar_header: None,
+            });
         }
         Ok(true)
     })?;

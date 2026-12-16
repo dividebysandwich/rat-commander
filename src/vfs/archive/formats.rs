@@ -4,7 +4,7 @@
 //! Everything here is synchronous and meant to run on a blocking thread.
 
 use crate::util::{Error, Result};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
@@ -110,6 +110,8 @@ pub struct RawEntry {
     pub mtime: Option<SystemTime>,
     /// Unix permission bits, for the formats that record them (zip, tar).
     pub mode: Option<u32>,
+    /// A symbolic link's target, for a member that is one (tar, deb).
+    pub link: Option<String>,
 }
 
 /// A member with its bytes (used for rebuild). The metadata rides along so a
@@ -122,17 +124,41 @@ pub struct FullEntry {
     pub data: Vec<u8>,
     pub mtime: Option<SystemTime>,
     pub mode: Option<u32>,
+    /// A link member's target: where a symlink points, or the member a hard
+    /// link shares its content with.
+    pub link: Option<String>,
+    /// A tar member's original header, written back on a rebuild so the
+    /// member keeps its type (symlink, hard link, device, …), its owner and
+    /// group (ids and names) and the rest — not just its name, data, time and
+    /// permissions. `None` for a member made afresh, or from another format.
+    pub tar_header: Option<Box<tar::Header>>,
 }
 
 impl FullEntry {
     /// A file member with no recorded metadata.
     pub fn file(path: impl Into<String>, data: Vec<u8>) -> Self {
-        FullEntry { path: path.into(), is_dir: false, data, mtime: None, mode: None }
+        FullEntry {
+            path: path.into(),
+            is_dir: false,
+            data,
+            mtime: None,
+            mode: None,
+            link: None,
+            tar_header: None,
+        }
     }
 
     /// A directory member with no recorded metadata.
     pub fn dir(path: impl Into<String>) -> Self {
-        FullEntry { path: path.into(), is_dir: true, data: Vec::new(), mtime: None, mode: None }
+        FullEntry {
+            path: path.into(),
+            is_dir: true,
+            data: Vec::new(),
+            mtime: None,
+            mode: None,
+            link: None,
+            tar_header: None,
+        }
     }
 
     /// Attach the timestamp/mode this member should be written with.
@@ -285,13 +311,21 @@ fn list_zip(container: &Path) -> Result<Vec<RawEntry>> {
     let mut za = zip::ZipArchive::new(File::open(container)?).map_err(io)?;
     let mut out = Vec::with_capacity(za.len());
     for i in 0..za.len() {
-        let f = za.by_index(i).map_err(io)?;
+        let mut f = za.by_index(i).map_err(io)?;
+        // A symlink member stores its target as its content.
+        let link = if f.is_symlink() {
+            let mut target = String::new();
+            f.read_to_string(&mut target).ok().map(|_| target)
+        } else {
+            None
+        };
         out.push(RawEntry {
             path: normalize(f.name()),
             is_dir: f.is_dir(),
             size: f.size(),
             mtime: f.last_modified().and_then(zip_mtime),
             mode: f.unix_mode(),
+            link,
         });
     }
     Ok(out)
@@ -301,21 +335,51 @@ fn list_tar(format: ArchiveFormat, container: &Path) -> Result<Vec<RawEntry>> {
     let reader = tar_reader(format, File::open(container)?)?;
     let mut ar = tar::Archive::new(reader);
     let mut out = Vec::new();
+    // Hard links, to give the size of the member they share content with.
+    let mut hard: Vec<(usize, String)> = Vec::new();
     for e in ar.entries().map_err(io)? {
         let e = e.map_err(io)?;
+        let kind = e.header().entry_type();
+        // A pax global header carries settings for the archive, not a member.
+        if kind == tar::EntryType::XGlobalHeader {
+            continue;
+        }
         let path = e.path().map_err(io)?.to_string_lossy().into_owned();
-        let is_dir = e.header().entry_type().is_dir();
-        let size = e.header().size().unwrap_or(0);
+        if kind.is_hard_link()
+            && let Some(target) = e.link_name().ok().flatten()
+        {
+            hard.push((out.len(), normalize(&target.to_string_lossy())));
+        }
         out.push(RawEntry {
             path: normalize(&path),
-            is_dir,
-            size,
+            is_dir: kind.is_dir(),
+            size: e.header().size().unwrap_or(0),
             mtime: tar_mtime(e.header()),
             mode: e.header().mode().ok(),
+            link: tar_symlink(&e),
         });
+    }
+    for (i, target) in hard {
+        if let Some(size) =
+            out.iter().find(|r| r.path == target && r.link.is_none()).map(|r| r.size)
+        {
+            out[i].size = size;
+        }
     }
     Ok(out)
 }
+
+/// A tar member's symlink target, when it is a symlink.
+pub(super) fn tar_symlink<R: Read>(e: &tar::Entry<'_, R>) -> Option<String> {
+    if !e.header().entry_type().is_symlink() {
+        return None;
+    }
+    e.link_name().ok().flatten().map(|t| t.to_string_lossy().into_owned())
+}
+
+/// How many hard links in a row [`read_entry`] follows before giving up (a
+/// malformed archive can link members to each other in a circle).
+const MAX_HARD_LINK_HOPS: usize = 8;
 
 fn list_7z(container: &Path) -> Result<Vec<RawEntry>> {
     let archive = sevenz_rust2::Archive::open(container).map_err(io)?;
@@ -328,6 +392,7 @@ fn list_7z(container: &Path) -> Result<Vec<RawEntry>> {
             size: f.size(),
             mtime: sevenz_mtime(f),
             mode: None, // 7z records Windows attributes, not a unix mode
+            link: None,
         })
         .collect())
 }
@@ -350,6 +415,7 @@ fn list_rar(container: &Path) -> Result<Vec<RawEntry>> {
             // `file_time` is a packed MS-DOS date/time pair (date in the high word).
             mtime: time_from_msdos((e.file_time >> 16) as u16, e.file_time as u16),
             mode: None,
+            link: None,
         });
     }
     Ok(out)
@@ -391,15 +457,32 @@ pub fn read_entry(format: ArchiveFormat, container: &Path, inner: &str) -> Resul
         | ArchiveFormat::TarBz2
         | ArchiveFormat::TarXz
         | ArchiveFormat::TarZst => {
-            let reader = tar_reader(format, File::open(container)?)?;
-            let mut ar = tar::Archive::new(reader);
-            for e in ar.entries().map_err(io)? {
-                let mut e = e.map_err(io)?;
-                let path = e.path().map_err(io)?.to_string_lossy().into_owned();
-                if normalize(&path) == target {
+            // A hard link holds no data of its own: it names the member that
+            // does, so look that one up instead (it comes earlier in the tar).
+            let mut wanted = target.clone();
+            for _ in 0..=MAX_HARD_LINK_HOPS {
+                let reader = tar_reader(format, File::open(container)?)?;
+                let mut ar = tar::Archive::new(reader);
+                let mut next = None;
+                for e in ar.entries().map_err(io)? {
+                    let mut e = e.map_err(io)?;
+                    let path = e.path().map_err(io)?.to_string_lossy().into_owned();
+                    if normalize(&path) != wanted {
+                        continue;
+                    }
+                    if e.header().entry_type().is_hard_link()
+                        && let Some(to) = e.link_name().ok().flatten()
+                    {
+                        next = Some(normalize(&to.to_string_lossy()));
+                        break;
+                    }
                     let mut data = Vec::new();
                     e.read_to_end(&mut data)?;
                     return Ok(data);
+                }
+                match next {
+                    Some(n) => wanted = n,
+                    None => break,
                 }
             }
             Err(Error::NotFound(target))
@@ -467,7 +550,15 @@ pub fn read_all(format: ArchiveFormat, container: &Path) -> Result<Vec<FullEntry
                 if !is_dir {
                     f.read_to_end(&mut data)?;
                 }
-                out.push(FullEntry { path, is_dir, data, mtime, mode });
+                out.push(FullEntry {
+                    path,
+                    is_dir,
+                    data,
+                    mtime,
+                    mode,
+                    link: None,
+                    tar_header: None,
+                });
             }
             Ok(out)
         }
@@ -481,15 +572,37 @@ pub fn read_all(format: ArchiveFormat, container: &Path) -> Result<Vec<FullEntry
             let mut out = Vec::new();
             for e in ar.entries().map_err(io)? {
                 let mut e = e.map_err(io)?;
-                let is_dir = e.header().entry_type().is_dir();
+                let header = e.header().clone();
+                let kind = header.entry_type();
+                let is_dir = kind.is_dir();
                 let path = normalize(&e.path().map_err(io)?.to_string_lossy());
-                let mtime = tar_mtime(e.header());
-                let mode = e.header().mode().ok();
+                let mtime = tar_mtime(&header);
+                let mode = header.mode().ok();
+                let link = if kind.is_symlink() || kind.is_hard_link() {
+                    e.link_name().ok().flatten().map(|t| t.to_string_lossy().into_owned())
+                } else {
+                    None
+                };
                 let mut data = Vec::new();
                 if !is_dir {
                     e.read_to_end(&mut data)?;
                 }
-                out.push(FullEntry { path, is_dir, data, mtime, mode });
+                let tar_header = Some(Box::new(header));
+                out.push(FullEntry { path, is_dir, data, mtime, mode, link, tar_header });
+            }
+            // A hard link carries the content it shares, so it survives a
+            // rebuild that removes or renames the member it pointed to.
+            for i in 0..out.len() {
+                let is_hard =
+                    out[i].tar_header.as_ref().is_some_and(|h| h.entry_type().is_hard_link());
+                if let (true, Some(target)) = (is_hard, out[i].link.as_deref()) {
+                    let target = normalize(target);
+                    if let Some(data) =
+                        out[..i].iter().find(|e| e.path == target).map(|e| e.data.clone())
+                    {
+                        out[i].data = data;
+                    }
+                }
             }
             Ok(out)
         }
@@ -514,6 +627,8 @@ pub fn read_all(format: ArchiveFormat, container: &Path) -> Result<Vec<FullEntry
                     data,
                     mtime: sevenz_mtime(f),
                     mode: None,
+                    link: None,
+                    tar_header: None,
                 });
             }
             Ok(out)
@@ -537,11 +652,27 @@ fn read_rar_all(container: &Path) -> Result<Vec<FullEntry>> {
         let is_dir = e.is_directory();
         let mtime = time_from_msdos((e.file_time >> 16) as u16, e.file_time as u16);
         if is_dir {
-            out.push(FullEntry { path, is_dir, data: Vec::new(), mtime, mode: None });
+            out.push(FullEntry {
+                path,
+                is_dir,
+                data: Vec::new(),
+                mtime,
+                mode: None,
+                link: None,
+                tar_header: None,
+            });
             ar = header.skip().map_err(io)?;
         } else {
             let (data, next) = header.read().map_err(io)?;
-            out.push(FullEntry { path, is_dir, data, mtime, mode: None });
+            out.push(FullEntry {
+                path,
+                is_dir,
+                data,
+                mtime,
+                mode: None,
+                link: None,
+                tar_header: None,
+            });
             ar = next;
         }
     }
@@ -632,6 +763,11 @@ fn write_zip(dest: &Path, members: &[(String, &FullEntry)]) -> Result<()> {
         }
         if e.is_dir {
             zw.add_directory(name.as_str(), opts).map_err(io)?;
+        } else if e.mode.is_some_and(|m| m & 0o170000 == 0o120000) {
+            // A symlink stays one (its content is its target), rather than
+            // turning into a file holding the target's path.
+            let target = String::from_utf8_lossy(&e.data).into_owned();
+            zw.add_symlink(name.as_str(), target, opts).map_err(io)?;
         } else {
             zw.start_file(name.as_str(), opts).map_err(io)?;
             zw.write_all(&e.data)?;
@@ -643,7 +779,14 @@ fn write_zip(dest: &Path, members: &[(String, &FullEntry)]) -> Result<()> {
 
 fn build_tar<W: Write>(w: W, members: &[(String, &FullEntry)]) -> Result<W> {
     let mut b = tar::Builder::new(w);
+    let mut written: HashSet<String> = HashSet::new();
     for (name, e) in members {
+        if let Some(orig) = &e.tar_header {
+            append_as_was(&mut b, name, e, orig, &written)?;
+            written.insert(name.clone());
+            continue;
+        }
+        written.insert(name.clone());
         let mut header = tar::Header::new_gnu();
         if let Some(secs) = e.mtime.and_then(unix_secs) {
             header.set_mtime(secs);
@@ -663,6 +806,50 @@ fn build_tar<W: Write>(w: W, members: &[(String, &FullEntry)]) -> Result<W> {
         }
     }
     b.into_inner().map_err(io)
+}
+
+/// Write a member read from a tar back with its original header: its type
+/// (a symlink or hard link stays one, with its target), owner, group and
+/// whatever else the header held, with only the time, permissions and size
+/// brought up to date.
+fn append_as_was<W: Write>(
+    b: &mut tar::Builder<W>,
+    name: &str,
+    e: &FullEntry,
+    orig: &tar::Header,
+    written: &HashSet<String>,
+) -> Result<()> {
+    let mut h = orig.clone();
+    // A hard link whose member is no longer written ahead of it (removed or
+    // renamed) becomes a plain file with the content it shared.
+    if h.entry_type().is_hard_link() {
+        let target = e.link.as_deref().map(|t| normalize(t)[1..].to_string());
+        if !target.is_some_and(|t| written.contains(&t)) {
+            h.set_entry_type(tar::EntryType::Regular);
+        }
+    }
+    if let Some(secs) = e.mtime.and_then(unix_secs) {
+        h.set_mtime(secs);
+    }
+    if let Some(mode) = e.mode {
+        h.set_mode(mode & 0o7777);
+    }
+    let kind = h.entry_type();
+    if kind == tar::EntryType::XGlobalHeader {
+        // Archive-wide settings: written back as they were, under their own name.
+        h.set_size(e.data.len() as u64);
+        h.set_cksum();
+        b.append(&h, &e.data[..]).map_err(io)
+    } else if kind.is_symlink() || kind.is_hard_link() {
+        h.set_size(0);
+        b.append_link(&mut h, name, e.link.as_deref().unwrap_or_default()).map_err(io)
+    } else if kind.is_dir() {
+        h.set_size(0);
+        b.append_data(&mut h, format!("{name}/"), std::io::empty()).map_err(io)
+    } else {
+        h.set_size(e.data.len() as u64);
+        b.append_data(&mut h, name, &e.data[..]).map_err(io)
+    }
 }
 
 fn write_7z(dest: &Path, members: &[(String, &FullEntry)]) -> Result<()> {
@@ -714,6 +901,7 @@ fn list_zst(container: &Path) -> Result<Vec<RawEntry>> {
         size: zstd_frame_content_size(&head[..n]).unwrap_or(0),
         mtime: meta.modified().ok(),
         mode: None,
+        link: None,
     }])
 }
 
