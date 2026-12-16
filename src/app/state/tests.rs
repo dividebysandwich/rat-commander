@@ -7279,3 +7279,90 @@ async fn a_transfer_that_left_items_out_lists_them() {
     let Some(Dialog::GitOutput(d)) = &st.dialog else { panic!("a list of what was skipped") };
     assert_eq!(d.title, "Skipped items");
 }
+
+/// A running transfer for the prompt tests: its handle, and the receiving end
+/// of its reply channel to see what it was told.
+fn fake_task(
+    st: &mut AppState,
+    id: crate::ops::TaskId,
+) -> tokio::sync::mpsc::Receiver<crate::ops::progress::TaskReply> {
+    let (reply, rx) = tokio::sync::mpsc::channel(4);
+    st.tasks
+        .insert(id, crate::ops::TaskHandle { id, cancel: crate::ops::CancelToken::new(), reply });
+    st.task_progress.insert(
+        id,
+        BgTransfer {
+            verb: "Copying",
+            update: Some(progress_update(id, "Copying", 10, 100)),
+            schemes: vec![],
+            chart: Default::default(),
+        },
+    );
+    rx
+}
+
+fn conflict(id: crate::ops::TaskId) -> crate::ops::progress::ConflictInfo {
+    crate::ops::progress::ConflictInfo {
+        id,
+        name: "dup.txt".into(),
+        new_path: format!("/a{id}/dup.txt"),
+        new_size: 5,
+        new_mtime: None,
+        old_path: format!("/b{id}/dup.txt"),
+        old_size: 3,
+        old_mtime: None,
+    }
+}
+
+/// Two transfers asking at once: the second question waits for the first to
+/// be answered instead of replacing it (which left the first transfer waiting
+/// for an answer that could never come).
+#[tokio::test]
+async fn a_second_transfers_question_waits_its_turn() {
+    use crate::ops::progress::{OverwriteDecision, TaskReply};
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    let mut seven = fake_task(&mut st, 7);
+    let mut eight = fake_task(&mut st, 8);
+
+    st.apply_event(AppEvent::Conflict(conflict(7))).await;
+    st.apply_event(AppEvent::Conflict(conflict(8))).await;
+    let Some(Dialog::Overwrite(d)) = &st.dialog else { panic!("first question shown") };
+    assert_eq!(d.info.id, 7, "the first question stays up");
+
+    st.handle_dialog_result(DialogResult::Overwrite(7, OverwriteDecision::SkipOnce)).await;
+    assert!(matches!(seven.try_recv(), Ok(TaskReply::Overwrite(OverwriteDecision::SkipOnce))));
+    let Some(Dialog::Overwrite(d)) = &st.dialog else { panic!("then the second") };
+    assert_eq!(d.info.id, 8);
+
+    st.handle_dialog_result(DialogResult::Overwrite(8, OverwriteDecision::OverwriteOnce)).await;
+    assert!(matches!(eight.try_recv(), Ok(TaskReply::Overwrite(OverwriteDecision::OverwriteOnce))));
+    assert!(matches!(st.dialog, Some(Dialog::Progress(_))), "back to the progress");
+}
+
+/// Esc on the permission prompt aborts the transfer rather than leaving it
+/// waiting, and a finished transfer's queued question is dropped.
+#[tokio::test]
+async fn dismissing_the_permission_prompt_aborts_its_transfer() {
+    use crate::ops::progress::{DeniedInfo, PrivDecision, TaskReply};
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    let mut three = fake_task(&mut st, 3);
+    let _four = fake_task(&mut st, 4);
+    let denied = |id| DeniedInfo { id, path: "/x".into(), verb: "Copying", escalatable: false };
+    st.apply_event(AppEvent::PermissionDenied(denied(3))).await;
+    st.apply_event(AppEvent::PermissionDenied(denied(4))).await;
+    // Transfer 4 ends (say it was aborted) before its turn comes.
+    st.apply_event(AppEvent::TaskDone {
+        id: 4,
+        outcome: crate::ops::progress::TaskOutcome::Cancelled,
+    })
+    .await;
+
+    st.handle_dialog_result(DialogResult::Cancel).await;
+    assert!(matches!(three.try_recv(), Ok(TaskReply::Privilege(PrivDecision::Abort))));
+    assert!(
+        !matches!(st.dialog, Some(Dialog::Confirm(_))),
+        "no question left for the finished transfer"
+    );
+}

@@ -177,6 +177,8 @@ impl AppState {
             pending_esc: None,
             quick_search: None,
             stashed_progress: None,
+            active_prompt: None,
+            queued_prompts: Default::default(),
             last_area: Rect::new(0, 0, 0, 0),
             frame_at: Instant::now(),
             paint_last: None,
@@ -673,22 +675,8 @@ impl AppState {
                 // Advance the open "Background operations" list live.
                 self.refresh_background_ops();
             }
-            AppEvent::Conflict(info) => {
-                // The engine is paused awaiting a decision. Bring the conflicting
-                // transfer to the foreground (rebuild its progress dialog from the
-                // latest snapshot) and raise the overwrite prompt over it; the
-                // Overwrite reply restores the stashed progress dialog. This works
-                // whether the task was foreground or in the background.
-                self.stashed_progress = Some(self.progress_dialog_for(info.id));
-                self.dialog = Some(Dialog::Overwrite(OverwriteDialog::new(info)));
-            }
-            AppEvent::PermissionDenied(info) => {
-                // Same shape as a conflict: the engine is paused, so foreground
-                // the task's progress dialog and raise the prompt over it. The
-                // answer restores the stashed progress dialog.
-                self.stashed_progress = Some(self.progress_dialog_for(info.id));
-                self.dialog = Some(Dialog::Confirm(ConfirmDialog::permission_denied(&info)));
-            }
+            AppEvent::Conflict(info) => self.raise_prompt(TaskPrompt::Conflict(info)),
+            AppEvent::PermissionDenied(info) => self.raise_prompt(TaskPrompt::Denied(info)),
             AppEvent::ArchiveAddChecked { conflicts, request } => {
                 // Drop the "checking…" spinner; whatever comes next replaces it.
                 if matches!(self.dialog, Some(Dialog::Busy(_))) {
@@ -707,6 +695,14 @@ impl AppState {
             AppEvent::TaskDone { id, outcome } => {
                 self.tasks.remove(&id);
                 self.task_progress.remove(&id);
+                // Its questions need no answer any more.
+                self.queued_prompts.retain(|p| p.task() != id);
+                if self.active_prompt == Some(id) {
+                    self.active_prompt = None;
+                    if matches!(self.dialog, Some(Dialog::Overwrite(_) | Dialog::Confirm(_))) {
+                        self.dialog = self.stashed_progress.take().map(Dialog::Progress);
+                    }
+                }
                 if let Some(Dialog::Progress(p)) = &self.dialog
                     && p.id == id
                 {
@@ -734,6 +730,8 @@ impl AppState {
                     }
                     TaskOutcome::Done | TaskOutcome::Cancelled => {}
                 }
+                // Another transfer's question may have been waiting on this one.
+                self.pump_prompts();
                 // Drop only the selection that was just operated on: the marked
                 // set on the panel the op's sources came from. A selection sitting
                 // on the *other* (inactive) panel is unrelated to this op and is
@@ -970,6 +968,47 @@ impl AppState {
     }
 
     // -- Key handling ------------------------------------------------------
+
+    /// A paused transfer asks a question. Bring it to the foreground (rebuild
+    /// its progress dialog from the latest snapshot, set aside until the answer
+    /// restores it) and raise the prompt over it — whether the task was in the
+    /// foreground or the background. While another transfer's question is
+    /// still open, this one waits its turn instead of replacing it.
+    pub(in crate::app::state) fn raise_prompt(&mut self, prompt: TaskPrompt) {
+        if self.active_prompt.is_some() {
+            self.queued_prompts.push_back(prompt);
+            return;
+        }
+        self.active_prompt = Some(prompt.task());
+        self.stashed_progress = Some(self.progress_dialog_for(prompt.task()));
+        self.dialog = Some(match prompt {
+            TaskPrompt::Conflict(info) => Dialog::Overwrite(OverwriteDialog::new(info)),
+            TaskPrompt::Denied(info) => Dialog::Confirm(ConfirmDialog::permission_denied(&info)),
+        });
+    }
+
+    /// The open question was answered: show the next one waiting, if any.
+    pub(in crate::app::state) fn prompt_answered(&mut self) {
+        self.active_prompt = None;
+        self.pump_prompts();
+    }
+
+    /// Put up the next waiting question (for a transfer still running) once
+    /// none is open and nothing else is in the way — no dialog, or only a
+    /// progress dialog. Run after every dialog result, so a question queued
+    /// behind, say, an error message comes up as soon as that is dismissed.
+    pub(in crate::app::state) fn pump_prompts(&mut self) {
+        if self.active_prompt.is_some() || !matches!(self.dialog, None | Some(Dialog::Progress(_)))
+        {
+            return;
+        }
+        while let Some(next) = self.queued_prompts.pop_front() {
+            if self.tasks.contains_key(&next.task()) {
+                self.raise_prompt(next);
+                break;
+            }
+        }
+    }
 
     pub(in crate::app::state) fn show_error(&mut self, msg: impl Into<String>) {
         self.dialog = Some(Dialog::Message(MessageDialog::error(msg)));

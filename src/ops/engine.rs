@@ -460,7 +460,7 @@ impl Engine {
         if self.tx.send(crate::app::event::AppEvent::Conflict(info)).await.is_err() {
             return Err(Error::Cancelled);
         }
-        match self.reply_rx.recv().await {
+        match self.await_reply().await {
             Some(TaskReply::Overwrite(OverwriteDecision::OverwriteOnce)) => {
                 Ok(CopyAction::Overwrite)
             }
@@ -500,7 +500,7 @@ impl Engine {
         if self.tx.send(crate::app::event::AppEvent::PermissionDenied(info)).await.is_err() {
             return Err(Error::Cancelled);
         }
-        match self.reply_rx.recv().await {
+        match self.await_reply().await {
             Some(TaskReply::Privilege(PrivDecision::Escalate)) => Ok(escalatable),
             Some(TaskReply::Privilege(PrivDecision::Skip)) => Ok(false),
             Some(TaskReply::Privilege(PrivDecision::EscalateAll)) => {
@@ -514,6 +514,16 @@ impl Engine {
             Some(TaskReply::Privilege(PrivDecision::Abort))
             | Some(TaskReply::Overwrite(_))
             | None => Err(Error::Cancelled),
+        }
+    }
+
+    /// Wait for the UI's answer to a prompt — or for Abort, which must be able
+    /// to stop a transfer even while it waits on a question that never got
+    /// shown or answered. `None` (treated as abort) for either way out.
+    async fn await_reply(&mut self) -> Option<TaskReply> {
+        tokio::select! {
+            reply = self.reply_rx.recv() => reply,
+            _ = self.cancel.cancelled() => None,
         }
     }
 
@@ -1386,6 +1396,50 @@ mod tests {
         assert!(!doomed.exists(), "the folder and its links are gone");
         assert_eq!(std::fs::read(keep.join("precious.txt")).unwrap(), b"keep me");
 
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Abort reaches a transfer that is waiting on a question nobody answers
+    /// (one that was never shown, say): it stops instead of waiting for good.
+    #[tokio::test]
+    async fn abort_stops_a_transfer_waiting_on_an_unanswered_question() {
+        let root = unique_dir("unanswered");
+        std::fs::write(root.join("a.txt"), b"new").unwrap();
+        let dst_dir = root.join("dst");
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::write(dst_dir.join("a.txt"), b"old").unwrap();
+
+        let fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+        let (tx, mut rx) = async_bridge::channel();
+        // Keep the reply sender alive but never answer.
+        let (_reply_tx, reply_rx) = mpsc::channel(1);
+        let req = OpRequest {
+            kind: OpKind::Copy,
+            src_fs: fs.clone(),
+            sources: vec![VfsPath::local(root.join("a.txt"))],
+            dst_fs: Some(fs),
+            dst_dir: Some(VfsPath::local(&dst_dir)),
+            dst_name: None,
+            overwrite_all: false,
+            steps: Vec::new(),
+        };
+        let cancel = CancelToken::new();
+        let task = tokio::spawn(run(6, req, tx, cancel.clone(), reply_rx));
+        // Wait for the question, then abort without answering it.
+        loop {
+            match rx.recv().await {
+                Some(crate::app::event::AppEvent::Conflict(_)) => break,
+                Some(_) => continue,
+                None => panic!("no question asked"),
+            }
+        }
+        cancel.cancel();
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("Abort is heard while waiting")
+            .unwrap();
+        assert!(matches!(outcome, TaskOutcome::Cancelled), "{outcome:?}");
+        assert_eq!(std::fs::read(dst_dir.join("a.txt")).unwrap(), b"old");
         std::fs::remove_dir_all(&root).ok();
     }
 

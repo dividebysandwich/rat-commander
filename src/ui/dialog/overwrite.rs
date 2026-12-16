@@ -39,7 +39,7 @@ const OW_ORDER: [OwControl; 10] = [
 /// A red "File exists" prompt offering per-file (Yes/No/Append) and global
 /// (All/Older/None/Smaller/Size differs) overwrite choices, plus Abort.
 pub struct OverwriteDialog {
-    info: ConflictInfo,
+    pub(crate) info: ConflictInfo,
     focus: usize,
     skip_empty: bool,
     /// Clickable control regions, recorded during render.

@@ -257,6 +257,7 @@ impl AppState {
             let _ = h.reply.try_send(TaskReply::Privilege(decision));
         }
         self.dialog = self.stashed_progress.take().map(Dialog::Progress);
+        self.prompt_answered();
     }
 
     /// Open the "Background operations" list of running transfers.

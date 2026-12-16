@@ -172,6 +172,21 @@ pub(crate) struct QuickSearch {
     pub query: String,
 }
 
+/// A question a paused transfer is waiting on.
+pub(in crate::app::state) enum TaskPrompt {
+    Conflict(crate::ops::progress::ConflictInfo),
+    Denied(crate::ops::progress::DeniedInfo),
+}
+
+impl TaskPrompt {
+    fn task(&self) -> TaskId {
+        match self {
+            TaskPrompt::Conflict(i) => i.id,
+            TaskPrompt::Denied(i) => i.id,
+        }
+    }
+}
+
 pub struct AppState {
     pub panels: [Panel; 2],
     /// Index of the active panel (0 = left/top, 1 = right/bottom).
@@ -323,6 +338,13 @@ pub struct AppState {
     /// The progress dialog set aside while an overwrite prompt is shown; restored
     /// once the user answers so the operation's progress keeps displaying.
     stashed_progress: Option<ProgressDialog>,
+    /// The transfer whose question (overwrite / permission denied) is on
+    /// screen — or waiting on the sudo password its answer needs.
+    active_prompt: Option<TaskId>,
+    /// Questions from other transfers that arrived while one was on screen,
+    /// shown in turn as each is answered (a second prompt must never replace
+    /// the first, which would leave that transfer waiting for good).
+    queued_prompts: std::collections::VecDeque<TaskPrompt>,
     /// The full terminal area from the last render, used to hit-test mouse clicks
     /// against menus and centered dialogs.
     pub last_area: Rect,

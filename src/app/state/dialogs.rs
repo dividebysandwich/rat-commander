@@ -43,6 +43,14 @@ impl AppState {
     }
 
     pub(in crate::app::state) async fn handle_dialog_result(&mut self, res: DialogResult) -> Flow {
+        let flow = self.apply_dialog_result(res).await;
+        // A transfer's question that had to wait (behind another, or behind a
+        // message) comes up once the way is clear.
+        self.pump_prompts();
+        flow
+    }
+
+    async fn apply_dialog_result(&mut self, res: DialogResult) -> Flow {
         // The GeoJSON map edits the editor's text as it goes, whatever the
         // key or click that did it went on to do.
         self.apply_geo_edits();
@@ -56,6 +64,20 @@ impl AppState {
         match res {
             DialogResult::None => Flow::Continue,
             DialogResult::Cancel => {
+                // A transfer is waiting on the question being dismissed: Esc on
+                // the permission prompt aborts it, and dismissing the sudo
+                // password its "as root" answer needed skips that file. Either
+                // way it gets an answer, rather than waiting for good.
+                if let Some(id) = self.active_prompt {
+                    if let Some((pending, _)) = self.pending_priv_answer.take() {
+                        self.answer_privilege(pending, PrivDecision::Skip);
+                        return Flow::Continue;
+                    }
+                    if matches!(self.dialog, Some(Dialog::Confirm(_))) {
+                        self.answer_privilege(id, PrivDecision::Abort);
+                        return Flow::Continue;
+                    }
+                }
                 // Closing the Send-file dialog stops its HTTP server and removes
                 // any temporary archive it was serving.
                 if matches!(self.dialog, Some(Dialog::SendFile(_))) {
@@ -158,11 +180,13 @@ impl AppState {
             }
             DialogResult::Overwrite(id, decision) => {
                 // Send the decision back to the paused engine, then restore the
-                // operation's progress dialog. (On Abort, TaskDone will close it.)
+                // operation's progress dialog (on Abort, TaskDone will close it)
+                // — or put up the next transfer's question.
                 if let Some(h) = self.tasks.get(&id) {
                     let _ = h.reply.try_send(TaskReply::Overwrite(decision));
                 }
                 self.dialog = self.stashed_progress.take().map(Dialog::Progress);
+                self.prompt_answered();
                 Flow::Continue
             }
         }
@@ -233,10 +257,17 @@ impl AppState {
                     }
                     Err(e) => {
                         // Tell the paused engine to skip rather than leaving it
-                        // waiting forever on an answer that never comes.
-                        if let Some((id, _)) = pending {
-                            self.answer_privilege(id, PrivDecision::Skip);
+                        // waiting forever on an answer that never comes. (Sent
+                        // directly: the error goes up in place of its progress
+                        // dialog, and a queued question follows once it is
+                        // dismissed.)
+                        if let Some((id, _)) = pending
+                            && let Some(h) = self.tasks.get(&id)
+                        {
+                            let _ = h.reply.try_send(TaskReply::Privilege(PrivDecision::Skip));
                         }
+                        self.active_prompt = None;
+                        self.stashed_progress = None;
                         self.show_error(format!("Authentication failed: {e}"));
                     }
                 }
