@@ -36,16 +36,74 @@ pub(crate) fn needs_passphrase(path: &Path) -> bool {
     matches!(russh::keys::load_secret_key(path, None), Err(russh::keys::Error::KeyIsEncrypted))
 }
 
+/// The public half of the private key at `path`, without decrypting it: an
+/// OpenSSH-format key keeps its public key in the clear even when the private
+/// part is encrypted, and failing that the matching `<path>.pub` is used. `None`
+/// for a key whose public half cannot be read, such as a legacy PEM key that is
+/// encrypted and has no `.pub` beside it.
+fn public_half(path: &Path) -> Option<russh::keys::PublicKey> {
+    if let Ok(bytes) = std::fs::read(path)
+        && let Ok(key) = russh::keys::PrivateKey::from_openssh(&bytes)
+    {
+        return Some(key.public_key().clone());
+    }
+    let mut pub_path = path.as_os_str().to_owned();
+    pub_path.push(".pub");
+    russh::keys::PublicKey::from_openssh(std::fs::read_to_string(pub_path).ok()?.trim()).ok()
+}
+
 /// The name of the first key any hop would try that needs a passphrase, if
 /// any. Used as a pre-flight probe: the connect itself blocks the render loop,
 /// so the passphrase has to be collected *before* it starts rather than half
 /// way through.
-pub(crate) fn first_encrypted_key(creds: &RemoteCreds) -> Option<String> {
+///
+/// A key that the agent already `held` is skipped for a hop that uses the
+/// agent: [`authenticate`] offers it from the agent first, so its passphrase is
+/// never needed (and had the server refused it, the file copy would be refused
+/// too).
+pub(crate) fn first_encrypted_key(
+    creds: &RemoteCreds,
+    held: &[russh::keys::PublicKey],
+) -> Option<String> {
     if !matches!(creds.protocol, super::Protocol::Sftp | super::Protocol::Scp) {
         return None;
     }
     let hops = super::plan(creds, &super::sshconfig::SshConfig::load_user()).ok()?;
-    hops.iter().flat_map(|h| &h.keys).find(|p| needs_passphrase(p)).map(|p| display_path(p))
+    hops.iter()
+        .flat_map(|h| h.keys.iter().map(move |k| (h.agent, k)))
+        .filter(|(_, p)| needs_passphrase(p))
+        .find(|(agent, p)| {
+            !(*agent
+                && public_half(p)
+                    .is_some_and(|k| held.iter().any(|h| h.key_data() == k.key_data())))
+        })
+        .map(|(_, p)| display_path(p))
+}
+
+/// [`first_encrypted_key`] with the agent taken into account: the key whose
+/// passphrase has to be asked for before connecting, if any. The agent is only
+/// consulted when some key is encrypted, so an ordinary connect never touches it.
+pub(crate) async fn passphrase_key_needed(creds: &RemoteCreds) -> Option<String> {
+    first_encrypted_key(creds, &[])?;
+    first_encrypted_key(creds, &agent_public_keys().await)
+}
+
+/// The plain public keys the running agent holds; empty when there is no agent,
+/// it is unreachable, or it holds nothing.
+async fn agent_public_keys() -> Vec<russh::keys::PublicKey> {
+    let Some(mut agent) = agent_client().await else {
+        return Vec::new();
+    };
+    let Ok(identities) = agent.request_identities().await else {
+        return Vec::new();
+    };
+    identities
+        .into_iter()
+        .filter_map(|id| match id {
+            russh::keys::agent::AgentIdentity::PublicKey { key, .. } => Some(key),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Authenticate `handle` as `hop.user` with the hop's keys — and, on the last
@@ -307,18 +365,64 @@ aNbaT1L+sT5Oo+M8cFWUAAAAB3JjLXRlc3QBAgMEBQY=\n\
         std::fs::write(&enc, ENCRYPTED_KEY).unwrap();
 
         let creds = creds_with_key(&enc.to_string_lossy());
-        assert_eq!(first_encrypted_key(&creds).as_deref(), Some("id_enc"));
+        assert_eq!(first_encrypted_key(&creds, &[]).as_deref(), Some("id_enc"));
 
         // FTP has no keys at all, so it must never raise a passphrase prompt.
         let mut ftp = creds.clone();
         ftp.protocol = Protocol::Ftp;
-        assert_eq!(first_encrypted_key(&ftp), None);
+        assert_eq!(first_encrypted_key(&ftp, &[]), None);
 
         // A plain key needs no prompt either.
         let plain = dir.join("id_plain");
         std::fs::write(&plain, PLAIN_KEY).unwrap();
-        assert_eq!(first_encrypted_key(&creds_with_key(&plain.to_string_lossy())), None);
+        assert_eq!(first_encrypted_key(&creds_with_key(&plain.to_string_lossy()), &[]), None);
 
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn public_of(pem: &str) -> russh::keys::PublicKey {
+        russh::keys::PrivateKey::from_openssh(pem).unwrap().public_key().clone()
+    }
+
+    #[test]
+    fn public_half_is_read_from_an_encrypted_key_without_the_passphrase() {
+        let dir = tmp_dir("pubhalf");
+        let enc = dir.join("id_enc");
+        std::fs::write(&enc, ENCRYPTED_KEY).unwrap();
+        let got = public_half(&enc).expect("public half of the encrypted key");
+        assert_eq!(got.key_data(), public_of(ENCRYPTED_KEY).key_data());
+        assert!(public_half(&dir.join("missing")).is_none());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn public_half_falls_back_to_the_pub_file() {
+        let dir = tmp_dir("pubfile");
+        let key = dir.join("id_odd");
+        // Not a parseable private key, so only the `.pub` beside it can answer.
+        std::fs::write(&key, "not a key").unwrap();
+        let public = public_of(PLAIN_KEY).to_openssh().unwrap();
+        std::fs::write(dir.join("id_odd.pub"), format!("{public}\n")).unwrap();
+        let got = public_half(&key).expect("public half from the .pub file");
+        assert_eq!(got.key_data(), public_of(PLAIN_KEY).key_data());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_key_the_agent_holds_needs_no_passphrase_prompt() {
+        let dir = tmp_dir("held");
+        let enc = dir.join("id_enc");
+        std::fs::write(&enc, ENCRYPTED_KEY).unwrap();
+        let creds = creds_with_key(&enc.to_string_lossy());
+
+        // The agent holds this very key: nothing to ask.
+        let held = [public_of(ENCRYPTED_KEY)];
+        assert_eq!(first_encrypted_key(&creds, &held), None);
+
+        // No agent, an empty agent, or an agent holding some other key: ask.
+        assert_eq!(first_encrypted_key(&creds, &[]).as_deref(), Some("id_enc"));
+        let other = [public_of(PLAIN_KEY)];
+        assert_eq!(first_encrypted_key(&creds, &other).as_deref(), Some("id_enc"));
         std::fs::remove_dir_all(&dir).ok();
     }
 
