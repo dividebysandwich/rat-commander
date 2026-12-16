@@ -63,6 +63,9 @@ code = "zh-Hans"
 "S&wap panels" = "交换面板(&W)"
 "&Re-read directories" = "重新读取文件夹(&R)"
 "&Toggle split V/H" = "切换分割 竖/横(&T)"
+"Hide/show left panel" = "隐藏/显示左面板"
+"Hide/show right panel" = "隐藏/显示右面板"
+"Half-height panels" = "半高面板"
 
 # -- Options menu --
 "&Settings..." = "设置…(&S)"

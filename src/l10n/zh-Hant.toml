@@ -63,6 +63,9 @@ code = "zh-Hant"
 "S&wap panels" = "交換面板(&W)"
 "&Re-read directories" = "重新讀取資料夾(&R)"
 "&Toggle split V/H" = "切換分割 直/橫(&T)"
+"Hide/show left panel" = "隱藏/顯示左面板"
+"Hide/show right panel" = "隱藏/顯示右面板"
+"Half-height panels" = "半高面板"
 
 # -- Options menu --
 "&Settings..." = "設定…(&S)"

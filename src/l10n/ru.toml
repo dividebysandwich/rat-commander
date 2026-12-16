@@ -63,6 +63,9 @@ code = "ru"
 "S&wap panels" = "Поменять панели (&W)"
 "&Re-read directories" = "Перечитать папки (&R)"
 "&Toggle split V/H" = "Переключить разделение В/Г (&T)"
+"Hide/show left panel" = "Скрыть/показать левую панель"
+"Hide/show right panel" = "Скрыть/показать правую панель"
+"Half-height panels" = "Панели половинной высоты"
 
 # -- Options menu --
 "&Settings..." = "Настройки… (&S)"
