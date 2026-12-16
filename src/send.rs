@@ -4,7 +4,9 @@
 //!
 //! The server binds `0.0.0.0` on a free port so it is reachable from the whole
 //! subnet, but the URL (and QR) advertise a concrete LAN IP so a phone can find
-//! it. It lives only while the Send dialog is open — [`AppState`] aborts the
+//! it. The URL carries a random token as its first path segment, and anything
+//! asked for without it gets a 404: being able to reach the port is not enough
+//! to download the file, only having the URL (or the QR code) is. It lives only while the Send dialog is open — [`AppState`] aborts the
 //! accept loop when the dialog closes — and it reports every completed download
 //! back over the [`AppEvent`] channel so the dialog can show a running count.
 //!
@@ -42,13 +44,15 @@ impl SendServer {
     }
 }
 
-/// Start serving `path` (advertised to browsers as `download_name`), deleting
-/// `temp` when the server is later shut down. Binds `0.0.0.0:0` — all interfaces
-/// on a free port — so the chosen port is known synchronously for the URL. Every
-/// completed GET download emits [`AppEvent::FileSent`] on `tx`.
+/// Start serving `path` (advertised to browsers as `download_name`) to requests
+/// under `/<token>/`, deleting `temp` when the server is later shut down. Binds
+/// `0.0.0.0:0` — all interfaces on a free port — so the chosen port is known
+/// synchronously for the URL. Every completed GET download emits
+/// [`AppEvent::FileSent`] on `tx`.
 pub fn start(
     path: PathBuf,
     download_name: String,
+    token: String,
     temp: Option<PathBuf>,
     tx: AppSender,
 ) -> std::io::Result<(u16, SendServer)> {
@@ -65,9 +69,10 @@ pub fn start(
             };
             let path = path.clone();
             let name = download_name.clone();
+            let token = token.clone();
             let tx = tx.clone();
             tokio::spawn(async move {
-                if let Ok(true) = serve_one(stream, &path, &name).await {
+                if let Ok(true) = serve_one(stream, &path, &name, &token).await {
                     let _ = tx.send(AppEvent::FileSent).await;
                 }
             });
@@ -76,22 +81,33 @@ pub fn start(
     Ok((port, SendServer { handle, temp }))
 }
 
-/// Handle one connection: read the request head, then stream the file as a plain
-/// `200 OK` download (Range is ignored — always the whole file). Returns
-/// `Ok(true)` when a GET body was fully written (a completed download), `Ok(false)`
-/// for a HEAD / favicon probe / 404, and `Err` on a socket failure.
-async fn serve_one(mut stream: TcpStream, path: &Path, name: &str) -> std::io::Result<bool> {
+/// Handle one connection: read the request head, then — when the path starts
+/// with `/<token>/` — stream the file as a plain `200 OK` download (Range is
+/// ignored — always the whole file). What follows the token is not checked, so
+/// however a browser encodes the name, the link works. Returns `Ok(true)` when a
+/// GET body was fully written (a completed download), `Ok(false)` for a HEAD /
+/// favicon probe / 404, and `Err` on a socket failure.
+async fn serve_one(
+    mut stream: TcpStream,
+    path: &Path,
+    name: &str,
+    token: &str,
+) -> std::io::Result<bool> {
     // Read up to the blank line that ends the request headers (capped, and
     // given up on if the client goes quiet).
     let Some((head, _body)) = read_head(&mut stream, IDLE).await? else {
         return Ok(false);
     };
-    let target = head.target.as_str();
     let is_head = head.method.eq_ignore_ascii_case("HEAD");
 
-    // A browser auto-fetches /favicon.ico; 404 it so it isn't counted as a
-    // download of the file.
-    if target == "/favicon.ico" {
+    // Without the token there is nothing here — which also 404s the
+    // /favicon.ico a browser auto-fetches, so it isn't counted as a download.
+    let authorized = head
+        .path()
+        .strip_prefix('/')
+        .and_then(|p| p.strip_prefix(token))
+        .is_some_and(|rest| rest.starts_with('/'));
+    if !authorized {
         respond(&mut stream, "404 Not Found", "text/plain", b"Not found").await?;
         return Ok(false);
     }
@@ -131,14 +147,16 @@ async fn serve_one(mut stream: TcpStream, path: &Path, name: &str) -> std::io::R
     Ok(true)
 }
 
-/// The download URL to advertise (and encode in the QR): `http://<ip>:<port>/<name>`,
-/// with the name percent-encoded and IPv6 addresses bracketed.
-pub fn url_for(ip: IpAddr, port: u16, name: &str) -> String {
+/// The download URL to advertise (and encode in the QR):
+/// `http://<ip>:<port>/<token>/<name>`, with the name percent-encoded and IPv6
+/// addresses bracketed. An empty `name` leaves just `/<token>/` (the download
+/// is still named by its Content-Disposition), for a QR code with less room.
+pub fn url_for(ip: IpAddr, port: u16, token: &str, name: &str) -> String {
     let host = match ip {
         IpAddr::V4(v4) => v4.to_string(),
         IpAddr::V6(v6) => format!("[{v6}]"),
     };
-    format!("http://{host}:{port}/{}", url_encode(name))
+    format!("http://{host}:{port}/{token}/{}", url_encode(name))
 }
 
 /// Pick a LAN IPv4 address to advertise. Prefers a private (RFC1918) address on
@@ -181,10 +199,12 @@ mod tests {
 
     #[test]
     fn url_for_formats_ipv4_and_ipv6_and_encodes_name() {
-        let u = url_for(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 7)), 8080, "my file.zip");
-        assert_eq!(u, "http://192.168.1.7:8080/my%20file.zip");
-        let u6 = url_for(IpAddr::V6(Ipv6Addr::LOCALHOST), 9000, "a.txt");
-        assert_eq!(u6, "http://[::1]:9000/a.txt");
+        let u = url_for(IpAddr::V4(Ipv4Addr::new(192, 168, 1, 7)), 8080, "t0k", "my file.zip");
+        assert_eq!(u, "http://192.168.1.7:8080/t0k/my%20file.zip");
+        let u6 = url_for(IpAddr::V6(Ipv6Addr::LOCALHOST), 9000, "t0k", "a.txt");
+        assert_eq!(u6, "http://[::1]:9000/t0k/a.txt");
+        let bare = url_for(IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)), 80, "t0k", "");
+        assert_eq!(bare, "http://10.0.0.2:80/t0k/");
     }
 
     #[test]
@@ -204,11 +224,12 @@ mod tests {
         tokio::fs::write(&path, body).await.unwrap();
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        let (port, server) = start(path.clone(), "gift.bin".into(), None, tx).unwrap();
+        let (port, server) =
+            start(path.clone(), "gift.bin".into(), "s3cret".into(), None, tx).unwrap();
 
         // Fetch it like a browser would.
         let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        sock.write_all(b"GET /gift.bin HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
+        sock.write_all(b"GET /s3cret/gift.bin HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
         let mut resp = Vec::new();
         sock.read_to_end(&mut resp).await.unwrap();
 
@@ -235,7 +256,8 @@ mod tests {
         let path = dir.join(format!("rc-send-fav-{}.bin", std::process::id()));
         tokio::fs::write(&path, b"data").await.unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-        let (port, server) = start(path.clone(), "d.bin".into(), None, tx).unwrap();
+        let (port, server) =
+            start(path.clone(), "d.bin".into(), "s3cret".into(), None, tx).unwrap();
 
         let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         sock.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: x\r\n\r\n").await.unwrap();
@@ -246,6 +268,35 @@ mod tests {
         // No FileSent should arrive for the favicon.
         let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await;
         assert!(quiet.is_err(), "favicon must not count as a download");
+
+        server.shutdown();
+        let _ = tokio::fs::remove_file(&path).await;
+    }
+
+    #[tokio::test]
+    async fn without_the_token_nothing_is_served() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("rc-send-tok-{}.bin", std::process::id()));
+        tokio::fs::write(&path, b"secret data").await.unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (port, server) =
+            start(path.clone(), "d.bin".into(), "s3cret".into(), None, tx).unwrap();
+
+        for target in
+            ["/d.bin", "/", "/s3cret", "/s3cretX/d.bin", "/wrong/d.bin", "/x/s3cret/d.bin"]
+        {
+            let mut sock = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+            let req = format!("GET {target} HTTP/1.1\r\nHost: x\r\n\r\n");
+            sock.write_all(req.as_bytes()).await.unwrap();
+            let mut resp = Vec::new();
+            sock.read_to_end(&mut resp).await.unwrap();
+            let text = String::from_utf8_lossy(&resp);
+            assert!(text.starts_with("HTTP/1.1 404"), "{target}: {text}");
+            assert!(!text.contains("secret data"), "{target} leaked the file");
+        }
+        let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), rx.recv()).await;
+        assert!(quiet.is_err(), "nothing was downloaded");
 
         server.shutdown();
         let _ = tokio::fs::remove_file(&path).await;

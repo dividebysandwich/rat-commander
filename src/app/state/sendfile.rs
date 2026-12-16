@@ -94,18 +94,31 @@ impl AppState {
         self.stop_send_server();
         let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let ip = crate::send::lan_ip();
-        let (port, server) =
-            match crate::send::start(path, download_name.clone(), temp.clone(), self.tx.clone()) {
-                Ok(v) => v,
-                Err(e) => {
-                    if let Some(t) = temp {
-                        let _ = std::fs::remove_file(t);
-                    }
-                    return self.show_error(format!("Cannot start send server: {e}"));
+        // Only someone with the URL (or the QR code) can download the file, not
+        // anyone who finds the port.
+        let token = crate::util::rng::token(16);
+        let (port, server) = match crate::send::start(
+            path,
+            download_name.clone(),
+            token.clone(),
+            temp.clone(),
+            self.tx.clone(),
+        ) {
+            Ok(v) => v,
+            Err(e) => {
+                if let Some(t) = temp {
+                    let _ = std::fs::remove_file(t);
                 }
-            };
-        let url = crate::send::url_for(ip, port, &download_name);
-        match SendFileDialog::new(url.clone(), download_name, size) {
+                return self.show_error(format!("Cannot start send server: {e}"));
+            }
+        };
+        let url = crate::send::url_for(ip, port, &token, &download_name);
+        // A long name can make the URL too long for a QR code; the download is
+        // named by its Content-Disposition anyway, so the URL can do without it.
+        let dialog = SendFileDialog::new(url.clone(), download_name.clone(), size).or_else(|| {
+            SendFileDialog::new(crate::send::url_for(ip, port, &token, ""), download_name, size)
+        });
+        match dialog {
             Some(d) => {
                 self.send_server = Some(server);
                 self.dialog = Some(Dialog::SendFile(d));

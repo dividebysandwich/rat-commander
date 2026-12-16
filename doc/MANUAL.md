@@ -1085,7 +1085,9 @@ Commander starts a small one-shot HTTP server and shows the download URL as a
 **Notes.**
 
 - The server binds all interfaces on the LAN so any device on the subnet can
-  reach it; it only ever serves this one file and forgets everything when closed.
+  reach it, but it only hands the file to a request carrying the **random token**
+  in the URL — finding the port is not enough to download it. It only ever serves
+  this one file and forgets everything when closed.
 - Only **local** files can be sent (a remote or in-archive panel has nothing on
   local disk to serve). Firewalls that block inbound connections on the chosen
   port will stop the download.
