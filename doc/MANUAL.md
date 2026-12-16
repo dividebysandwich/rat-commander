@@ -674,6 +674,15 @@ files — **All**, **Older** (only if the source is newer), **None**,
 **Smaller**, or **Size differs** — with an optional guard that refuses to
 overwrite a file with a zero-length one.
 
+An overwrite writes the new file under a hidden temporary name beside the old
+one and swaps it in only once it is complete, so a copy that fails or is
+aborted partway leaves the old file exactly as it was. A destination that is a
+**symlink** is replaced by the file rather than written through into whatever
+it points to. (Where no temporary file can be made — a folder that refuses new
+files, or a backend that cannot rename — the file is overwritten in place. A
+replaced file is a new file: other hard links to the old one keep the old
+contents.)
+
 These operations work **transparently between local, remote and archive
 panels**, so copying a file onto an SFTP server or out of a `.zip` is the same
 F5 you already use.

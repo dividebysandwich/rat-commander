@@ -130,3 +130,48 @@ async fn live_delete_leaves_a_linked_directory_alone() {
         let _ = fs.remove_dir(&dir).await;
     }
 }
+
+/// Overwriting a remote file goes through a temporary file and a rename —
+/// which OpenSSH refuses over an existing file, so the fallback (remove, then
+/// rename) has to work — and leaves no temporary file behind.
+#[tokio::test]
+#[ignore]
+async fn live_overwrite_replaces_the_remote_file() {
+    for protocol in [Protocol::Sftp, Protocol::Scp] {
+        let Some((fs, dir)) = session(protocol, "overwrite").await else {
+            return;
+        };
+        write(&fs, &dir.join("f.txt"), b"old remote contents", false).await;
+        let local = crate::util::temp::rc_temp_path("live-overwrite");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("f.txt"), b"new").unwrap();
+
+        let (tx, _rx) = crate::util::async_bridge::channel();
+        let (_reply_tx, reply_rx) = tokio::sync::mpsc::channel(1);
+        let local_fs: Arc<dyn Vfs> = Arc::new(crate::vfs::local::LocalFs::new());
+        let req = crate::ops::OpRequest {
+            kind: crate::ops::OpKind::Copy,
+            src_fs: local_fs,
+            sources: vec![VfsPath::local(local.join("f.txt"))],
+            dst_fs: Some(fs.clone()),
+            dst_dir: Some(dir.clone()),
+            dst_name: None,
+            overwrite_all: true,
+            steps: Vec::new(),
+        };
+        let outcome =
+            crate::ops::engine::run(1, req, tx, crate::ops::CancelToken::new(), reply_rx).await;
+        assert!(
+            matches!(outcome, crate::ops::progress::TaskOutcome::Done),
+            "{protocol:?}: {outcome:?}"
+        );
+        assert_eq!(read(&fs, &dir.join("f.txt")).await, b"new", "{protocol:?}");
+        let names: Vec<String> =
+            fs.read_dir(&dir).await.unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["f.txt"], "{protocol:?}: no temporary file left");
+
+        let _ = fs.remove_file(&dir.join("f.txt")).await;
+        let _ = fs.remove_dir(&dir).await;
+        let _ = std::fs::remove_dir_all(&local);
+    }
+}

@@ -59,6 +59,7 @@ pub async fn run(
         // Only a move (and a trash across filesystems) deletes what it copied.
         log_copied: matches!(req.kind, OpKind::Move | OpKind::Trash),
         copied: Vec::new(),
+        temp_seq: 0,
     };
 
     match engine.execute(&req).await {
@@ -101,6 +102,8 @@ struct Engine {
     /// whatever the source holds by then, which would take files that were
     /// skipped, or that appeared while the copy ran, with it.
     copied: Vec<(VfsPath, bool)>,
+    /// Numbers the temporary files of [`Engine::replace_file`].
+    temp_seq: u64,
 }
 
 impl Engine {
@@ -397,7 +400,9 @@ impl Engine {
                 }
                 _ => {
                     // Resolve a conflict if the destination file already exists.
-                    let action = match dst_fs.stat(&dst).await {
+                    let existing = dst_fs.stat(&dst).await;
+                    let existed = existing.is_ok();
+                    let action = match existing {
                         // The destination is the source file itself, reached
                         // through a symlink or a hard link: writing it would
                         // truncate the very file being read.
@@ -422,6 +427,17 @@ impl Engine {
                         // Whether the file was written: a permission refusal
                         // answered with Skip writes nothing, and a move must
                         // then keep its source.
+                        // Replacing a file goes through a temporary copy where
+                        // the backend can rename one into place (see
+                        // `replace_file`).
+                        CopyAction::Overwrite if existed => {
+                            let written =
+                                self.replace_file(src_fs, &src, &entry, dst_fs, &dst).await?;
+                            if written {
+                                self.record_copied(&src, false);
+                            }
+                            Ok(written)
+                        }
                         CopyAction::Overwrite | CopyAction::Append => {
                             let written = self
                                 .copy_file(
@@ -727,6 +743,86 @@ impl Engine {
             }
             Ok(())
         })
+    }
+
+    /// Overwrite the existing file `dst` with `src`. Written in place, a copy
+    /// that fails or is cancelled partway would lose the old file and leave
+    /// half of the new one — so where the backend can rename, the new content
+    /// goes into a hidden temporary file beside `dst` first and is renamed over
+    /// it only once complete; until then the old file is untouched. (The
+    /// rename also replaces a symlink at `dst` rather than writing through it
+    /// into the file it points to.) Where no temporary file can be made there
+    /// — a backend that cannot rename, a folder that refuses new files, a name
+    /// too long — it is overwritten in place as before. Returns whether the
+    /// file was written, as [`Engine::copy_file`] does.
+    async fn replace_file(
+        &mut self,
+        src_fs: &Arc<dyn Vfs>,
+        src: &VfsPath,
+        entry: &VfsEntry,
+        dst_fs: &Arc<dyn Vfs>,
+        dst: &VfsPath,
+    ) -> Result<bool> {
+        let caps = dst_fs.capabilities();
+        let temp = match dst.parent() {
+            Some(parent) if caps.server_rename && !caps.atomic_write => {
+                self.temp_seq += 1;
+                let name = format!(".{}.rc-{}-{}.part", dst.file_name(), self.id, self.temp_seq);
+                Some(parent.join(&name))
+            }
+            _ => None,
+        };
+        // Can a file be made there at all? (Created empty; the copy refills it.)
+        let temp = match temp {
+            Some(t) => match dst_fs.open_write(&t, WriteMeta::default()).await {
+                Ok(mut w) => {
+                    if w.shutdown().await.is_ok() {
+                        Some(t)
+                    } else {
+                        drop(w);
+                        let _ = dst_fs.remove_file(&t).await;
+                        None
+                    }
+                }
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let Some(temp) = temp else {
+            return self
+                .copy_file(src_fs, src, dst_fs, dst, entry.size, entry.mode, entry.mtime, false)
+                .await;
+        };
+        let written = self
+            .copy_file(src_fs, src, dst_fs, &temp, entry.size, entry.mode, entry.mtime, false)
+            .await;
+        match written {
+            Ok(true) => {}
+            other => {
+                // Failed, cancelled or skipped: drop the temporary file; the
+                // old one was never touched.
+                let _ = dst_fs.remove_file(&temp).await;
+                return other;
+            }
+        }
+        if dst_fs.rename(&temp, dst).await.is_ok() {
+            return Ok(true);
+        }
+        // Some servers (SFTP v3, many FTP servers) will not rename over an
+        // existing file: remove it first. Only now is the old file given up,
+        // and the new one is complete.
+        let retried = match dst_fs.remove_file(dst).await {
+            Ok(()) => dst_fs.rename(&temp, dst).await,
+            Err(e) => Err(e),
+        };
+        match retried {
+            Ok(()) => Ok(true),
+            Err(e) => Err(Error::other(format!(
+                "cannot put the new {} in place ({e}); it was left as {}",
+                dst.display(),
+                temp.display()
+            ))),
+        }
     }
 
     /// Note that `path` was copied (see `copied`).
@@ -2205,5 +2301,81 @@ mod partial_cleanup_tests {
             "the truncated destination file was removed, not left behind"
         );
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// An overwrite whose copy fails partway leaves the old destination file
+    /// as it was (and no temporary file behind) instead of losing it.
+    #[tokio::test]
+    async fn a_failed_overwrite_keeps_the_old_file() {
+        let root = unique_dir("overwrite_fail");
+        let dst_dir = root.join("dest");
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::write(dst_dir.join("src.bin"), b"the old contents").unwrap();
+
+        let src_fs: Arc<dyn Vfs> =
+            MockVfs { file_size: 100, read_fail_after: Some(10), ..Default::default() }.arc();
+        let dst_fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+        let (tx, _rx) = async_bridge::channel();
+        let req = OpRequest {
+            kind: OpKind::Copy,
+            src_fs,
+            sources: vec![VfsPath {
+                scheme: "mock".into(),
+                path: "/src.bin".into(),
+                container: None,
+            }],
+            dst_fs: Some(dst_fs),
+            dst_dir: Some(VfsPath::local(&dst_dir)),
+            dst_name: None,
+            // Overwrite without asking.
+            overwrite_all: true,
+            steps: Vec::new(),
+        };
+        let (_reply_tx, reply_rx) = mpsc::channel(1);
+        let outcome = run(1, req, tx, CancelToken::new(), reply_rx).await;
+        assert!(matches!(outcome, TaskOutcome::Failed(_)), "{outcome:?}");
+        assert_eq!(std::fs::read(dst_dir.join("src.bin")).unwrap(), b"the old contents");
+        let left: Vec<_> = std::fs::read_dir(&dst_dir).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "no temporary file left behind: {left:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Overwriting a destination that is a symlink replaces the link with the
+    /// file, leaving the file it pointed to alone — for a copy and a move.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn overwriting_a_symlink_replaces_the_link_not_its_target() {
+        for kind in [OpKind::Copy, OpKind::Move] {
+            let root = unique_dir("overwrite_link");
+            std::fs::write(root.join("new.txt"), b"new").unwrap();
+            std::fs::write(root.join("elsewhere.txt"), b"untouched").unwrap();
+            let dst_dir = root.join("dest");
+            std::fs::create_dir_all(&dst_dir).unwrap();
+            std::os::unix::fs::symlink(root.join("elsewhere.txt"), dst_dir.join("new.txt"))
+                .unwrap();
+
+            let fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+            let (tx, _rx) = async_bridge::channel();
+            let req = OpRequest {
+                kind,
+                src_fs: fs.clone(),
+                sources: vec![VfsPath::local(root.join("new.txt"))],
+                dst_fs: Some(fs),
+                dst_dir: Some(VfsPath::local(&dst_dir)),
+                dst_name: None,
+                overwrite_all: true,
+                steps: Vec::new(),
+            };
+            let (_reply_tx, reply_rx) = mpsc::channel(1);
+            let outcome = run(1, req, tx, CancelToken::new(), reply_rx).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            let placed = dst_dir.join("new.txt");
+            assert!(!placed.symlink_metadata().unwrap().file_type().is_symlink(), "{kind:?}");
+            assert_eq!(std::fs::read(&placed).unwrap(), b"new", "{kind:?}");
+            assert_eq!(std::fs::read(root.join("elsewhere.txt")).unwrap(), b"untouched");
+            let left: Vec<_> = std::fs::read_dir(&dst_dir).unwrap().flatten().collect();
+            assert_eq!(left.len(), 1, "{kind:?}: no temporary file left: {left:?}");
+            std::fs::remove_dir_all(&root).ok();
+        }
     }
 }
