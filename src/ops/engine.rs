@@ -145,6 +145,12 @@ impl Engine {
                     if same_backend && is_self_or_descendant(&dst, src) {
                         continue;
                     }
+                    // The same, once symlinks are followed: a destination folder
+                    // that is a link back to the source's own folder (or into
+                    // the source directory) names the very same file.
+                    if same_backend && lands_on_itself(src, &dst).await {
+                        continue;
+                    }
 
                     // Fast path: intra-backend move via rename. Skip it when the
                     // destination already exists so the copy path's overwrite
@@ -335,6 +341,10 @@ impl Engine {
                 _ => {
                     // Resolve a conflict if the destination file already exists.
                     let action = match dst_fs.stat(&dst).await {
+                        // The destination is the source file itself, reached
+                        // through a symlink or a hard link: writing it would
+                        // truncate the very file being read.
+                        Ok(_) if lands_on_itself(&src, &dst).await => CopyAction::Skip,
                         Ok(dst_entry) => {
                             self.resolve_conflict(&src, &entry, &dst, &dst_entry).await?
                         }
@@ -744,6 +754,63 @@ fn is_self_or_descendant(dst: &VfsPath, src: &VfsPath) -> bool {
     dst.scheme == src.scheme && dst.container == src.container && dst.path.starts_with(&src.path)
 }
 
+/// Whether copying the local `src` to `dst` would write onto `src` itself once
+/// links are followed: `dst` is the same file (a symlink to it, or a hard link),
+/// or — for a directory — `dst` lies inside `src`. Only plain local paths can be
+/// checked; anything else is `false` (the path comparison of
+/// [`is_self_or_descendant`] still applies). A symlink source is never read
+/// through (it is recreated as a link), so it never lands on itself.
+async fn lands_on_itself(src: &VfsPath, dst: &VfsPath) -> bool {
+    if !src.is_plain_local() || !dst.is_plain_local() {
+        return false;
+    }
+    let (src, dst) = (src.as_path(), dst.as_path());
+    let Ok(s) = tokio::fs::symlink_metadata(src).await else {
+        return false;
+    };
+    if s.file_type().is_symlink() {
+        return false;
+    }
+    if let Ok(d) = tokio::fs::metadata(dst).await
+        && same_file(src, &s, dst, &d).await
+    {
+        return true;
+    }
+    if s.is_dir()
+        && let (Ok(src), Some(parent)) = (tokio::fs::canonicalize(src).await, dst.parent())
+        && let Ok(parent) = tokio::fs::canonicalize(parent).await
+    {
+        return parent.starts_with(&src);
+    }
+    false
+}
+
+/// Whether two stat results are the same file.
+#[cfg(unix)]
+async fn same_file(
+    _: &std::path::Path,
+    a: &std::fs::Metadata,
+    _: &std::path::Path,
+    b: &std::fs::Metadata,
+) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+/// Whether two paths are the same file (by their resolved paths).
+#[cfg(not(unix))]
+async fn same_file(
+    a: &std::path::Path,
+    _: &std::fs::Metadata,
+    b: &std::path::Path,
+    _: &std::fs::Metadata,
+) -> bool {
+    match (tokio::fs::canonicalize(a).await, tokio::fs::canonicalize(b).await) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// Count files/bytes of a (possibly already-moved) subtree. Used only to keep
 /// the progress counters consistent after a fast-path rename. Errors are
 /// swallowed because the source may no longer exist.
@@ -1020,6 +1087,69 @@ mod tests {
             assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
             // The file must be untouched (not truncated, not deleted).
             assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} left file intact");
+
+            std::fs::remove_dir_all(&root).ok();
+        }
+    }
+
+    /// The same refusal when a symlink hides that the destination is the
+    /// source: a destination folder linking back to the source's folder, a
+    /// destination file that is a link to (or a hard link of) the source, and
+    /// a directory copied into itself through a link inside it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn refuses_copy_and_move_onto_itself_through_links() {
+        let run_op = |kind: OpKind, source: std::path::PathBuf, dst_dir: std::path::PathBuf| async move {
+            let fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+            let (tx, _rx) = async_bridge::channel();
+            let (_reply_tx, reply_rx) = mpsc::channel(1);
+            let req = OpRequest {
+                kind,
+                src_fs: fs.clone(),
+                sources: vec![VfsPath::local(&source)],
+                dst_fs: Some(fs.clone()),
+                dst_dir: Some(VfsPath::local(&dst_dir)),
+                dst_name: None,
+                // No prompt to stop at: the overwrite would go straight ahead.
+                overwrite_all: true,
+                steps: Vec::new(),
+            };
+            let run = run(9, req, tx, CancelToken::new(), reply_rx);
+            tokio::time::timeout(std::time::Duration::from_secs(10), run).await.expect("finishes")
+        };
+        for kind in [OpKind::Copy, OpKind::Move] {
+            let root = unique_dir("selflink");
+            let file = root.join("f.txt");
+            std::fs::write(&file, b"DATA").unwrap();
+            // `link` is the root folder itself under another name.
+            std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
+            let outcome = run_op(kind, file.clone(), root.join("link")).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} through a dir link");
+
+            // A destination file that is a link to the source, or a hard link.
+            let other = root.join("other");
+            std::fs::create_dir_all(&other).unwrap();
+            std::os::unix::fs::symlink(&file, other.join("f.txt")).unwrap();
+            let outcome = run_op(kind, file.clone(), other.clone()).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} onto a file link");
+            let hard = root.join("hard");
+            std::fs::create_dir_all(&hard).unwrap();
+            std::fs::hard_link(&file, hard.join("f.txt")).unwrap();
+            let outcome = run_op(kind, file.clone(), hard.clone()).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} onto a hard link");
+
+            // A directory copied into itself through a link inside it.
+            let dir = root.join("d");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("inner.txt"), b"x").unwrap();
+            std::os::unix::fs::symlink(&dir, dir.join("loop")).unwrap();
+            let outcome = run_op(kind, dir.clone(), dir.join("loop")).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert_eq!(std::fs::read(dir.join("inner.txt")).unwrap(), b"x", "{kind:?} dir");
+            assert!(!dir.join("d").exists(), "{kind:?}: nothing was copied into itself");
 
             std::fs::remove_dir_all(&root).ok();
         }
