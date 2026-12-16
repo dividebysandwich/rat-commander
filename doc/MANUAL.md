@@ -709,6 +709,11 @@ operations can run in parallel. A total progress bar will be shown on the top
 menu bar, and a list of all running background operations can be shown via 
 **File → Background operations**
 
+When two operations stop to ask something at once (an overwrite, a refused
+permission), the questions are shown one after the other. **Quitting** while an
+operation still runs asks first — even with exit confirmation turned off — and
+then aborts it cleanly, removing its half-written file, before `rc` exits.
+
 ### Make directory, rename
 
 **F7** makes a directory. **F6** on a single file renames it (or moves it if you

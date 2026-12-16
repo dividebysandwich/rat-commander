@@ -967,6 +967,43 @@ impl AppState {
         }
     }
 
+    /// How many file transfers and flash / image jobs are running.
+    pub(in crate::app::state) fn running_ops(&self) -> usize {
+        self.task_progress.len() + self.flash_tasks.len()
+    }
+
+    /// On the way out: abort every running operation and give each a moment
+    /// to clean up after itself (a half-written file is removed when a copy is
+    /// cancelled, but only if the copy gets to run that far), instead of
+    /// dropping them mid-write when the runtime shuts down.
+    pub async fn wind_down_ops(&mut self, rx: &mut crate::util::async_bridge::AppReceiver) {
+        for h in self.tasks.values() {
+            h.cancel.cancel();
+        }
+        for c in self.flash_tasks.values() {
+            c.cancel();
+        }
+        let mut waiting: std::collections::HashSet<TaskId> =
+            self.task_progress.keys().chain(self.flash_tasks.keys()).copied().collect();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !waiting.is_empty() {
+            let Some(left) = deadline.checked_duration_since(std::time::Instant::now()) else {
+                break;
+            };
+            match tokio::time::timeout(left, rx.recv()).await {
+                Ok(Some(
+                    AppEvent::TaskDone { id, .. }
+                    | AppEvent::FlashDone { id, .. }
+                    | AppEvent::ImageDone { id, .. },
+                )) => {
+                    waiting.remove(&id);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break,
+            }
+        }
+    }
+
     // -- Key handling ------------------------------------------------------
 
     /// A paused transfer asks a question. Bring it to the foreground (rebuild
@@ -1082,9 +1119,14 @@ impl AppState {
         }
     }
 
-    /// Quit, prompting for confirmation only when `confirm_exit` is enabled.
+    /// Quit, prompting for confirmation when `confirm_exit` is enabled — and
+    /// always while file operations are running, since quitting aborts them.
     pub(in crate::app::state) fn request_quit(&mut self) -> Flow {
-        if self.config.confirm_exit {
+        let running = self.running_ops();
+        if running > 0 {
+            self.dialog = Some(Dialog::Confirm(ConfirmDialog::quit_running(running)));
+            Flow::Continue
+        } else if self.config.confirm_exit {
             self.dialog = Some(Dialog::Confirm(ConfirmDialog::quit()));
             Flow::Continue
         } else {

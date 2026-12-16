@@ -7366,3 +7366,35 @@ async fn dismissing_the_permission_prompt_aborts_its_transfer() {
         "no question left for the finished transfer"
     );
 }
+
+/// Quitting while a transfer runs asks first (it would be aborted), even with
+/// exit confirmation off; and on the way out the transfer is cancelled and
+/// waited for, so it can clean up its partial file.
+#[tokio::test]
+async fn quitting_during_a_transfer_asks_and_then_lets_it_clean_up() {
+    let (tx, mut rx) = async_bridge::channel();
+    let mut st = AppState::new(tx.clone());
+    st.config.confirm_exit = false;
+    assert!(matches!(st.request_quit(), Flow::Quit), "nothing running: just quit");
+
+    let _replies = fake_task(&mut st, 9);
+    assert!(matches!(st.request_quit(), Flow::Continue));
+    let Some(Dialog::Confirm(d)) = &st.dialog else { panic!("asks before aborting") };
+    assert!(d.message.contains("still running"), "{}", d.message);
+
+    // The transfer notices the cancel, tidies up and reports back.
+    let cancel = st.tasks[&9].cancel.clone();
+    let worker = tokio::spawn(async move {
+        cancel.cancelled().await;
+        let _ = tx
+            .send(AppEvent::TaskDone {
+                id: 9,
+                outcome: crate::ops::progress::TaskOutcome::Cancelled,
+            })
+            .await;
+    });
+    tokio::time::timeout(Duration::from_secs(3), st.wind_down_ops(&mut rx))
+        .await
+        .expect("returns once the transfer has finished");
+    worker.await.unwrap();
+}

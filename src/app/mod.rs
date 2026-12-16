@@ -81,6 +81,8 @@ pub async fn run(startup: crate::Startup, last_dir_file: Option<std::path::PathB
     state.gfx = crate::ui::graphics::Gfx::detect(&state.config.graphics);
 
     let result = run_loop(&mut term, &mut state, &mut rx).await;
+    // Abort what is still running and let it clean up (partial files).
+    state.wind_down_ops(&mut rx).await;
 
     // Remember each panel's view format and sort order, and the command-line
     // history, for the next session.

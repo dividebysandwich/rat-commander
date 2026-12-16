@@ -226,6 +226,27 @@ impl ConfirmDialog {
         )
     }
 
+    /// Quitting while file operations (or a flash) still run: they are
+    /// aborted on the way out, so say so first.
+    pub fn quit_running(count: usize) -> Self {
+        let what = if count == 1 {
+            "A file operation is still running".to_string()
+        } else {
+            format!("{count} file operations are still running")
+        };
+        let mut d = Self::yes_no(
+            "Quit",
+            format!("{what}. Quitting aborts it, leaving it unfinished. Quit anyway?"),
+            Submit::Quit,
+            "Quit",
+            "Cancel",
+            None,
+        );
+        d.danger = true;
+        d.focus = 1;
+        d
+    }
+
     /// Shown when Rat Commander is started inside its own Ctrl-O subshell: this
     /// nested instance can't run its own subshell. Offer to continue without it
     /// (the safe default) or quit back to the first instance's subshell.

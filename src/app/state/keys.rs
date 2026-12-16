@@ -430,7 +430,15 @@ impl AppState {
 
             // -- Quit / function keys --
             KeyCode::F(10) => return self.request_quit(),
-            KeyCode::Char('q') if ctrl => return Flow::Quit, // immediate fallback if F10 is intercepted
+            // Immediate fallback if F10 is intercepted — but not past running
+            // operations without saying they will be aborted.
+            KeyCode::Char('q') if ctrl => {
+                let running = self.running_ops();
+                if running == 0 {
+                    return Flow::Quit;
+                }
+                self.dialog = Some(Dialog::Confirm(ConfirmDialog::quit_running(running)));
+            }
             KeyCode::F(1) => self.open_help(),
             KeyCode::F(2) => self.open_user_menu(),
             KeyCode::F(3) => return self.open_view().await,
