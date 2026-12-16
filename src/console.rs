@@ -155,7 +155,8 @@ mod tests {
         let parser = c.parser();
         let p = parser.lock().unwrap();
         let (_, cols) = p.screen().size();
-        let s: String = (0..cols).filter_map(|col| p.screen().cell(r, col)).map(|x| x.contents()).collect();
+        let s: String =
+            (0..cols).filter_map(|col| p.screen().cell(r, col)).map(|x| x.contents()).collect();
         s.trim_end().to_string()
     }
 

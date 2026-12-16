@@ -547,14 +547,8 @@ mod tests {
         let shortcut = |want: fn(MenuAction) -> bool| {
             items.iter().find(|it| want(it.action)).map(|it| it.shortcut)
         };
-        assert_eq!(
-            shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(0))),
-            Some("Ctrl-F1")
-        );
-        assert_eq!(
-            shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(1))),
-            Some("Ctrl-F2")
-        );
+        assert_eq!(shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(0))), Some("Ctrl-F1"));
+        assert_eq!(shortcut(|a| matches!(a, MenuAction::TogglePanelHidden(1))), Some("Ctrl-F2"));
         assert_eq!(shortcut(|a| matches!(a, MenuAction::ToggleHalfHeight)), Some("Ctrl-F4"));
     }
 
