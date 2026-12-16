@@ -7398,3 +7398,15 @@ async fn quitting_during_a_transfer_asks_and_then_lets_it_clean_up() {
         .expect("returns once the transfer has finished");
     worker.await.unwrap();
 }
+
+/// A file over the in-memory limit is refused for the editor and file compare
+/// rather than loaded cut short (saving that would truncate the file).
+#[tokio::test]
+async fn a_file_too_large_to_load_whole_is_refused() {
+    use crate::vfs::testmock::MockVfs;
+    let limit = crate::viewer::MAX_VIEW_BYTES;
+    let path = VfsPath { scheme: "mock".into(), path: "/big.txt".into(), container: None };
+    let big: std::sync::Arc<dyn Vfs> = MockVfs { file_size: limit + 1, ..Default::default() }.arc();
+    let err = super::load_file(&big, &path).await.expect_err("too large");
+    assert!(err.to_string().contains("larger than"), "{err}");
+}

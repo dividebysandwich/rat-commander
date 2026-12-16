@@ -756,7 +756,9 @@ mod thumbs;
 mod viewer_editor;
 pub mod watch;
 
-/// Read a file fully into memory (capped just above the viewer limit).
+/// Read a whole file into memory, for a view that can write it back (the
+/// editor, file compare). A file larger than the viewer limit is an error, not
+/// a quietly shortened copy: saving that would cut the file off.
 async fn load_file(
     backend: &std::sync::Arc<dyn Vfs>,
     path: &VfsPath,
@@ -765,6 +767,12 @@ async fn load_file(
     let reader = backend.open_read(path).await?;
     let mut buf = Vec::new();
     reader.take((MAX_VIEW_BYTES + 1) as u64).read_to_end(&mut buf).await?;
+    if buf.len() > MAX_VIEW_BYTES {
+        return Err(crate::util::Error::other(format!(
+            "it is larger than {} MiB, the most that can be opened here",
+            MAX_VIEW_BYTES / (1024 * 1024)
+        )));
+    }
     Ok(buf)
 }
 

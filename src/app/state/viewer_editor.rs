@@ -1295,12 +1295,9 @@ impl AppState {
             Ok(d) => d,
             Err(e) => return self.show_error(format!("Cannot read {rn}: {e}")),
         };
-        // Binary files read from elsewhere are compared in memory — as long as
-        // they were read whole.
+        // Binary files read from elsewhere are compared in memory (`load_file`
+        // refuses anything it could not read whole).
         if crate::diff::hex::is_binary(&ldata) || crate::diff::hex::is_binary(&rdata) {
-            if ldata.len() > MAX_VIEW_BYTES || rdata.len() > MAX_VIEW_BYTES {
-                return self.show_error("These files are too large to compare here: copy them to a local directory first");
-            }
             let origins = [Origin::Mem(ldata.into()), Origin::Mem(rdata.into())];
             return match HexDiffView::open([ln, rn], origins) {
                 Ok(v) => self.hexdiff = Some(Box::new(v)),
