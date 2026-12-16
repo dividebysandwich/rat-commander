@@ -574,7 +574,7 @@ async fn ensure_remote_shell(
 ) -> bool {
     if !shells.remote.get(scheme).is_some_and(|s| s.is_alive()) {
         let backend = state.panels[state.active].backend.clone();
-        let feed = crate::console::ConsoleFeed::new(rows, cols);
+        let feed = crate::console::ConsoleFeed::new(rows, cols, state.config.shell_scrollback);
         match backend.open_shell(rows, cols).await {
             Ok(ch) => {
                 let sh = crate::shell::RemoteShell::spawn(ch, feed, state.event_sender());
@@ -586,6 +586,7 @@ async fn ensure_remote_shell(
     if let Some(sh) = shells.remote.get_mut(scheme) {
         state.console.set_current(sh.console());
         state.console.resize(rows, cols);
+        state.console.scroll_to_live();
         // Follow the active panel's remote directory.
         sh.cd_to(&state.panels[state.active].cwd.posix_path());
         true
@@ -666,7 +667,7 @@ fn ensure_subshell(
     cols: u16,
 ) -> bool {
     if !shells.local.as_mut().is_some_and(|s| s.is_alive()) {
-        let feed = crate::console::ConsoleFeed::new(rows, cols);
+        let feed = crate::console::ConsoleFeed::new(rows, cols, state.config.shell_scrollback);
         match crate::shell::Subshell::spawn(cwd, rows, cols, feed, state.event_sender()) {
             Ok(s) => shells.local = Some(s),
             Err(_) => return false,
@@ -675,6 +676,8 @@ fn ensure_subshell(
     if let Some(sh) = shells.local.as_ref() {
         state.console.set_current(sh.console());
         state.console.resize(rows, cols);
+        // Using the shell (a command, or Ctrl-O) returns to its live screen.
+        state.console.scroll_to_live();
         true
     } else {
         false

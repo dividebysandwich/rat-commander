@@ -196,7 +196,19 @@ fn draw_body(f: &mut Frame, state: &mut AppState) {
     // console is sized to the whole terminal (matching the PTY), so its recent
     // lines are anchored to the bottom of the body (see `render_console`).
     if state.console.is_used() {
-        render_console(f, rows[1], &state.console);
+        // The "scrolled back" mark goes where the backdrop shows: the lower half
+        // in half-height mode, else a hidden panel's half.
+        let shown = if state.half_height {
+            let top = panels_area.height;
+            Rect { y: rows[1].y + top, height: rows[1].height - top, ..rows[1] }
+        } else if state.panel_hidden[0] && !state.panel_hidden[1] {
+            l
+        } else if state.panel_hidden[1] && !state.panel_hidden[0] {
+            r
+        } else {
+            rows[1]
+        };
+        render_console(f, rows[1], &state.console, shown);
     }
 
     let active = state.active;
@@ -384,7 +396,9 @@ fn draw_body(f: &mut Frame, state: &mut AppState) {
 /// most recent output sits just above the command line and stays visible even
 /// when only the lower part of the backdrop is exposed (half-height mode).
 /// Default colours map to `Color::Reset`, so it matches the real terminal.
-fn render_console(f: &mut Frame, area: Rect, console: &crate::console::Console) {
+/// `shown` is the part of `area` the panels leave exposed, where the mark for a
+/// scrolled-back view is drawn.
+fn render_console(f: &mut Frame, area: Rect, console: &crate::console::Console, shown: Rect) {
     use ratatui::style::{Modifier, Style};
     let parser = console.parser();
     let Ok(parser) = parser.lock() else { return };
@@ -421,6 +435,23 @@ fn render_console(f: &mut Frame, area: Rect, console: &crate::console::Console) 
             let target = &mut buf[(area.x + c, area.y + ty)];
             target.set_symbol(if contents.is_empty() { " " } else { contents });
             target.set_style(style);
+        }
+    }
+    // Scrolled back into history: say so, top right of the part of the backdrop
+    // that shows (`shown`), as "↑N" lines from live.
+    let back = screen.scrollback();
+    if back > 0 && shown.height > 0 {
+        let label = format!(" ↑{back} ");
+        let w = label.chars().count() as u16;
+        let x0 = shown.x + shown.width.saturating_sub(w);
+        for (i, ch) in label.chars().enumerate() {
+            let x = x0 + i as u16;
+            if x >= shown.x + shown.width {
+                break;
+            }
+            let target = &mut buf[(x, shown.y)];
+            target.set_symbol(ch.encode_utf8(&mut [0; 4]));
+            target.set_style(Style::default().add_modifier(Modifier::REVERSED));
         }
     }
 }
@@ -956,6 +987,44 @@ mod feature_tests {
             !text_of(&drawn(&mut st).await).contains(&wide),
             "a wide backdrop line must not bleed through visible panels"
         );
+    }
+
+    #[tokio::test]
+    async fn a_scrolled_back_console_shows_older_lines_and_an_indicator() {
+        let (tx, _rx) = async_bridge::channel();
+        let mut st = AppState::new(tx);
+        st.init().await;
+        // Sized like the test terminal, with a known amount of history.
+        st.console = crate::console::Console::new(30, 120, 200);
+        for i in 0..100 {
+            st.console.feed(format!("LINE {i:03}\r\n").as_bytes());
+        }
+        st.panel_hidden = [true, true];
+
+        let live = text_of(&drawn(&mut st).await);
+        assert!(live.contains("LINE 099"), "the live view shows the latest output");
+        assert!(!live.contains('↑'), "no indicator while live");
+
+        st.console.scroll_by(30);
+        let back = text_of(&drawn(&mut st).await);
+        assert!(!back.contains("LINE 099"), "scrolled back past the latest output");
+        assert!(back.contains("LINE 050"), "an older line is now in view");
+        assert!(back.contains("↑30"), "the indicator names how far back the view is");
+
+        st.console.scroll_to_live();
+        let live = text_of(&drawn(&mut st).await);
+        assert!(live.contains("LINE 099") && !live.contains('↑'));
+
+        // The mark sits where the backdrop shows, not under a visible panel: in the
+        // hidden panel's half, and in the lower half in half-height mode.
+        st.console.scroll_by(30);
+        st.panel_hidden = [true, false];
+        assert!(text_of(&drawn(&mut st).await).contains("↑30"), "one panel hidden");
+        st.panel_hidden = [false, true];
+        assert!(text_of(&drawn(&mut st).await).contains("↑30"), "the other panel hidden");
+        st.panel_hidden = [false, false];
+        st.half_height = true;
+        assert!(text_of(&drawn(&mut st).await).contains("↑30"), "half-height");
     }
 
     #[tokio::test]

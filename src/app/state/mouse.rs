@@ -401,6 +401,8 @@ impl AppState {
         }
 
         let Some(pi) = self.panel_at(col, row) else {
+            // Not over a panel: over the exposed console backdrop (or a bar).
+            self.scroll_console_wheel(down);
             return;
         };
         // In the 3D view the wheel zooms the camera rather than scrolling a list.
@@ -422,6 +424,35 @@ impl AppState {
         if cursor_of(p) == before {
             p.move_cursor(delta.signum());
         }
+    }
+
+    /// Whether the console backdrop shows anywhere: a panel is hidden, or the
+    /// panels are half height.
+    fn backdrop_exposed(&self) -> bool {
+        self.panel_hidden[0] || self.panel_hidden[1] || self.half_height
+    }
+
+    /// Wheel off the panels: scroll the console backdrop, three lines a notch
+    /// (up goes back into the history). Does nothing until the shell has output.
+    fn scroll_console_wheel(&mut self, down: bool) {
+        if self.console.is_used() {
+            self.console.scroll_by(if down { -3 } else { 3 });
+        }
+    }
+
+    /// Shift-PageUp (`back`) / Shift-PageDown: scroll the console backdrop a
+    /// page. Returns whether the key was taken. Going back needs the backdrop to
+    /// show; coming forward also works while it is still scrolled back, so the
+    /// live screen can always be reached.
+    pub(in crate::app::state) fn scroll_console_page(&mut self, back: bool) -> bool {
+        let scrolled = self.console.scroll_offset() > 0;
+        let acts = if back { self.backdrop_exposed() } else { self.backdrop_exposed() || scrolled };
+        if !self.console.is_used() || !acts {
+            return false;
+        }
+        let page = (self.last_area.height as isize - 2).max(1);
+        self.console.scroll_by(if back { page } else { -page });
+        true
     }
 
     /// Map a screen point to a panel entry: activate that panel, move the cursor
