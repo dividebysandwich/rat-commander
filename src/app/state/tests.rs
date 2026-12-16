@@ -7241,3 +7241,27 @@ async fn lynx_navigation_walks_directories_and_archives_with_left_and_right() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[tokio::test]
+async fn command_line_start_dirs_open_in_the_panels_with_the_cursor_on_a_named_file() {
+    let root = crate::util::temp::rc_temp_path("startpanels");
+    std::fs::create_dir_all(root.join("a")).unwrap();
+    std::fs::create_dir_all(root.join("b")).unwrap();
+    for name in ["1.txt", "2.txt", "3.txt"] {
+        std::fs::write(root.join("b").join(name), b"x").unwrap();
+    }
+    let (tx, _rx) = async_bridge::channel();
+    let dirs = [
+        crate::StartDir { dir: root.join("a"), focus: None },
+        crate::StartDir { dir: root.join("b"), focus: Some("3.txt".into()) },
+    ];
+    let mut st = AppState::with_start_dirs(tx, &dirs);
+    st.init().await;
+    assert_eq!(st.active, 0, "the first path's panel is active");
+    assert_eq!(st.panels[0].cwd, VfsPath::local(root.join("a")));
+    assert_eq!(st.panels[1].cwd, VfsPath::local(root.join("b")));
+    assert_eq!(st.panels[1].current_entry().map(|e| e.name.as_str()), Some("3.txt"));
+    // "Go local" returns each panel to where it started.
+    assert_eq!(st.last_local_cwd[1], VfsPath::local(root.join("b")));
+    let _ = std::fs::remove_dir_all(&root);
+}

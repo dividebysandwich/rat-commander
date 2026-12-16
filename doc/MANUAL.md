@@ -2302,6 +2302,16 @@ started without it behaves exactly as before.
 
 ### Command-line options
 
+**Starting directories.** `rc DIR` opens the left (top) panel in `DIR`, and
+`rc DIR1 DIR2` opens the right (bottom) one in `DIR2` as well; any further paths
+are ignored. With a directory given, the left panel is the active one, and a
+panel without a directory restores the one it showed when `rc` last quit (or the
+directory `rc` was started in, when there is none). A **file** opens its
+directory with the cursor on the file, so `rc ~/notes/todo.txt` lands right on
+it. A path that does not exist is an error, and `rc` exits without starting.
+Without paths, `rc` starts as usual: the active panel in the directory it was
+started in, the other in its restored directory.
+
 `rc --help` lists every option; `rc --version` prints the version. Besides
 `/edit` and `--print-last-dir`, a few display settings can be forced for one run
 — handy on a terminal that misdetects graphics or color, or to try a language:

@@ -2,8 +2,37 @@
 
 use super::*;
 
+/// The directory panel `i` opens in, or `None` to stay in the launch
+/// directory. A directory named on the command line (`cli`) wins. Otherwise a
+/// panel restores its saved directory (if it still exists) — except, on a
+/// plain start, the restored-active panel, which opens where rc was launched.
+/// Once directories are given on the command line, every panel without one
+/// restores its saved directory, as #34 asks.
+fn panel_start_dir(
+    i: usize,
+    restored_active: usize,
+    cli: &[crate::StartDir],
+    saved: &str,
+) -> Option<std::path::PathBuf> {
+    if let Some(start) = cli.get(i) {
+        return Some(start.dir.clone());
+    }
+    let use_saved = !cli.is_empty() || i != restored_active;
+    (use_saved && !saved.is_empty() && std::path::Path::new(saved).is_dir())
+        .then(|| std::path::PathBuf::from(saved))
+}
+
 impl AppState {
+    /// The state with the usual restored directories (what tests build).
+    #[cfg(test)]
     pub fn new(tx: AppSender) -> Self {
+        Self::with_start_dirs(tx, &[])
+    }
+
+    /// Build the state with the panels opened in `start_dirs` (from the
+    /// command line; empty = the usual restored directories). When any are
+    /// given, the first panel is the active one.
+    pub fn with_start_dirs(tx: AppSender, start_dirs: &[crate::StartDir]) -> Self {
         let registry = Registry::new();
         let local = registry.local();
         let cwd = VfsPath::local_cwd();
@@ -16,17 +45,17 @@ impl AppState {
         right.format = config.panels[1].format;
         right.sort = config.panels[1].sort;
         // Restored layout scalars (captured before `config` is moved below).
-        let restored_active = config.active_panel.min(1);
+        let saved_active = config.active_panel.min(1);
+        let restored_active = if start_dirs.is_empty() { saved_active } else { 0 };
         // The initially-active panel opens at the current directory (where rc was
         // launched), so you land where you were working; the *other* panel restores
-        // its last local directory (if it still exists). Each panel's persistent
-        // filter is restored either way. `init()` reloads the listings afterward.
+        // its last local directory (if it still exists). Directories named on the
+        // command line override both (see `panel_start_dir`). Each panel's
+        // persistent filter is restored either way. `init()` reloads the listings
+        // afterward.
         for (i, panel) in [&mut left, &mut right].into_iter().enumerate() {
-            if i != restored_active {
-                let dir = &config.panel_dirs[i];
-                if !dir.is_empty() && std::path::Path::new(dir).is_dir() {
-                    panel.cwd = VfsPath::local(dir);
-                }
+            if let Some(dir) = panel_start_dir(i, saved_active, start_dirs, &config.panel_dirs[i]) {
+                panel.cwd = VfsPath::local(dir);
             }
             let filter = &config.panel_filters[i];
             if !filter.is_empty() {
@@ -157,6 +186,7 @@ impl AppState {
             git_key: [String::new(), String::new()],
             git_gen: [0, 0],
             pending_focus: None,
+            start_focus: [0, 1].map(|i| start_dirs.get(i).and_then(|d| d.focus.clone())),
             search_memory: Default::default(),
             find_hit_lines: HashMap::new(),
             watcher: None,
@@ -488,8 +518,10 @@ impl AppState {
 
     /// Load both panels' directories.
     pub async fn init(&mut self) {
-        let _ = self.panels[0].reload().await;
-        let _ = self.panels[1].reload().await;
+        for i in 0..2 {
+            let focus = self.start_focus[i].take();
+            let _ = self.panels[i].reload_keeping(focus.as_deref()).await;
+        }
         // Rebuild the directory tree for any panel restored into Tree view.
         for i in 0..2 {
             if self.panels[i].is_tree() {
@@ -1001,5 +1033,36 @@ impl AppState {
         } else {
             Flow::Quit
         }
+    }
+}
+
+#[cfg(test)]
+mod start_dir_tests {
+    use super::panel_start_dir;
+    use crate::StartDir;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_plain_start_restores_only_the_inactive_panel() {
+        let saved = std::env::temp_dir();
+        let saved = saved.to_str().unwrap();
+        // Panel 1 was active: it opens at the launch directory, panel 0 restores.
+        assert_eq!(panel_start_dir(0, 1, &[], saved), Some(PathBuf::from(saved)));
+        assert_eq!(panel_start_dir(1, 1, &[], saved), None);
+        // Nothing saved, or a saved directory that has gone: the launch directory.
+        assert_eq!(panel_start_dir(0, 1, &[], ""), None);
+        assert_eq!(panel_start_dir(0, 1, &[], "/no/such/dir/at/all"), None);
+    }
+
+    #[test]
+    fn command_line_directories_win_and_the_rest_restore() {
+        let saved = std::env::temp_dir();
+        let saved = saved.to_str().unwrap();
+        let cli = [StartDir { dir: PathBuf::from("/cli"), focus: None }];
+        assert_eq!(panel_start_dir(0, 1, &cli, saved), Some(PathBuf::from("/cli")));
+        // Panel 1 has no command-line directory: even though it was the active
+        // one, it restores its saved directory rather than the launch directory.
+        assert_eq!(panel_start_dir(1, 1, &cli, saved), Some(PathBuf::from(saved)));
+        assert_eq!(panel_start_dir(1, 1, &cli, ""), None);
     }
 }

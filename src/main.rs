@@ -139,13 +139,54 @@ fn main() {
 /// How the program should start, decided from the command line.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Startup {
-    /// Normal file-manager start (the two panels).
-    Panels,
+    /// Normal file-manager start (the two panels), in the directories named on
+    /// the command line (`rc DIR [DIR]`): the first for the left/top panel, the
+    /// second for the right/bottom one. Empty = the restored directories.
+    Panels(Vec<StartDir>),
     /// Open the editor straight on this file, then exit when it closes.
     Edit(std::path::PathBuf),
     /// Open the editor on a fresh, unnamed buffer (no file was given); its
     /// first save is routed through "Save as" so the user picks a filename.
     EditNew,
+}
+
+/// A directory a panel opens in at startup, from the command line. A file
+/// argument opens its directory with the cursor on the file (`focus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StartDir {
+    pub dir: std::path::PathBuf,
+    pub focus: Option<String>,
+}
+
+/// How many panels a command-line path can be given for; further ones are
+/// ignored.
+const PANEL_COUNT: usize = 2;
+
+/// Resolve a path from the command line into the directory a panel opens in.
+/// A directory opens as itself, a file opens its parent with the cursor on it,
+/// and a path that does not exist is an error (the message to print). The path
+/// is made absolute but not canonicalized, so a symlinked directory shows under
+/// the name it was given.
+fn start_dir(arg: &std::ffi::OsStr) -> Result<StartDir, String> {
+    let given = std::path::Path::new(arg);
+    let path = std::path::absolute(given)
+        .map_err(|e| format!("cannot resolve '{}': {e}", given.display()))?;
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_dir() => Ok(StartDir { dir: path, focus: None }),
+        Ok(_) => {
+            let focus = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            match (path.parent(), focus) {
+                (Some(parent), Some(focus)) => {
+                    Ok(StartDir { dir: parent.to_path_buf(), focus: Some(focus) })
+                }
+                _ => Err(format!("'{}' is not a directory", given.display())),
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("no such file or directory: {}", given.display()))
+        }
+        Err(e) => Err(format!("cannot open '{}': {e}", given.display())),
+    }
 }
 
 /// What the command line asks for.
@@ -177,7 +218,9 @@ fn help_text() -> String {
 rat-commander {version} — {description}
 
 Usage:
-  rc [OPTIONS]                  start the file manager
+  rc [OPTIONS] [DIR [DIR]]      start the file manager, with the panels in the
+                                given directories (a file opens its directory
+                                with the cursor on it)
   rc [OPTIONS] /edit [FILE]     open FILE in the editor (a blank buffer without
                                 FILE); --edit works too, as does the rcedit shim
 
@@ -275,11 +318,16 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<Command, String> {
             _ => rest.push(arg),
         }
     }
-    let startup = editor_startup(
+    let startup = match editor_startup(
         argv.first().map(|s| s.as_os_str()),
         rest.first().copied(),
         rest.get(1).copied(),
-    );
+    ) {
+        Startup::Panels(_) => Startup::Panels(
+            rest.iter().take(PANEL_COUNT).map(|a| start_dir(a)).collect::<Result<_, _>>()?,
+        ),
+        editor => editor,
+    };
     Ok(Command::Run(Args { startup, last_dir_file, overrides }))
 }
 
@@ -287,7 +335,8 @@ fn parse_args(argv: &[std::ffi::OsString]) -> Result<Command, String> {
 /// arguments. Editor mode triggers when invoked as `rcedit` (any extension) or
 /// when the first argument is `/edit` / `--edit`; a following file name selects
 /// [`Startup::Edit`], and its absence selects [`Startup::EditNew`] (a blank
-/// buffer). Anything else is the normal [`Startup::Panels`] start.
+/// buffer). Anything else is the normal [`Startup::Panels`] start (whose
+/// directories [`parse_args`] fills in).
 fn editor_startup(
     argv0: Option<&std::ffi::OsStr>,
     arg1: Option<&std::ffi::OsStr>,
@@ -307,13 +356,13 @@ fn editor_startup(
     }
     match arg1.and_then(|s| s.to_str()) {
         Some("/edit" | "--edit") => edit_or_new(arg2),
-        _ => Startup::Panels,
+        _ => Startup::Panels(Vec::new()),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Args, Command, Startup, editor_startup};
+    use super::{Args, Command, StartDir, Startup, editor_startup};
     use crate::config::CliOverrides;
     use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
@@ -342,10 +391,10 @@ mod tests {
 
     #[test]
     fn rc_without_edit_starts_normally() {
-        assert_eq!(editor_startup(Some(os("rc")), None, None), Startup::Panels);
+        assert_eq!(editor_startup(Some(os("rc")), None, None), Startup::Panels(vec![]));
         assert_eq!(
             editor_startup(Some(os("/usr/bin/rc")), Some(os("somedir")), None),
-            Startup::Panels
+            Startup::Panels(vec![])
         );
     }
 
@@ -387,7 +436,7 @@ mod tests {
     fn print_last_dir_is_extracted_and_leaves_the_start_mode_intact() {
         // Plain panels start, flag consumed with its argument.
         let (startup, file) = parse_args(&argv(&["rc", "--print-last-dir", "/tmp/x"]));
-        assert_eq!(startup, Startup::Panels);
+        assert_eq!(startup, Startup::Panels(vec![]));
         assert_eq!(file, Some(PathBuf::from("/tmp/x")));
 
         // Short form, and the remaining args still select editor mode — so the
@@ -405,7 +454,7 @@ mod tests {
     #[test]
     fn without_the_flag_nothing_changes() {
         let (startup, file) = parse_args(&argv(&["rc"]));
-        assert_eq!(startup, Startup::Panels);
+        assert_eq!(startup, Startup::Panels(vec![]));
         assert_eq!(file, None);
 
         // The `rcedit` shim keeps working through parse_args.
@@ -418,11 +467,11 @@ mod tests {
     fn a_bare_print_last_dir_is_ignored_not_fatal() {
         // Trailing flag with nothing after it: no panic, no file, still starts.
         let (startup, file) = parse_args(&argv(&["rc", "--print-last-dir"]));
-        assert_eq!(startup, Startup::Panels);
+        assert_eq!(startup, Startup::Panels(vec![]));
         assert_eq!(file, None);
 
         let (startup, file) = parse_args(&argv(&["rc", "-P"]));
-        assert_eq!(startup, Startup::Panels);
+        assert_eq!(startup, Startup::Panels(vec![]));
         assert_eq!(file, None);
     }
 
@@ -448,7 +497,7 @@ mod tests {
             "--language=de",
             "--no-reshape-rtl",
         ]));
-        assert_eq!(args.startup, Startup::Panels);
+        assert_eq!(args.startup, Startup::Panels(vec![]));
         assert_eq!(
             args.overrides,
             CliOverrides {
@@ -503,5 +552,77 @@ mod tests {
         assert_eq!(startup, Startup::Edit(PathBuf::from("-notes.txt")));
         let (startup, _) = parse_args(&argv(&["rc", "--", "/edit", "--help"]));
         assert_eq!(startup, Startup::Edit(PathBuf::from("--help")));
+    }
+
+    /// A scratch directory holding `a/`, `b/` and `a/file.txt`.
+    fn scratch() -> PathBuf {
+        let root = crate::util::temp::rc_temp_path("startdirs");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        std::fs::write(root.join("a/file.txt"), b"x").unwrap();
+        root
+    }
+
+    fn path_str(p: &std::path::Path) -> &str {
+        p.to_str().unwrap()
+    }
+
+    #[test]
+    fn directories_on_the_command_line_open_in_the_panels() {
+        let root = scratch();
+        let (a, b) = (root.join("a"), root.join("b"));
+        let (startup, _) = parse_args(&argv(&["rc", path_str(&a), path_str(&b)]));
+        assert_eq!(
+            startup,
+            Startup::Panels(vec![
+                StartDir { dir: a.clone(), focus: None },
+                StartDir { dir: b.clone(), focus: None },
+            ])
+        );
+        // One directory fills only the first panel; options may sit around it.
+        let (startup, file) =
+            parse_args(&argv(&["rc", "-P", "/tmp/x", path_str(&b), "--truecolor"]));
+        assert_eq!(startup, Startup::Panels(vec![StartDir { dir: b.clone(), focus: None }]));
+        assert_eq!(file, Some(PathBuf::from("/tmp/x")));
+        // More paths than panels: the extra ones are ignored (not even checked).
+        let (startup, _) =
+            parse_args(&argv(&["rc", path_str(&a), path_str(&b), "/no/such/dir/at/all"]));
+        assert_eq!(
+            startup,
+            Startup::Panels(vec![
+                StartDir { dir: a, focus: None },
+                StartDir { dir: b, focus: None }
+            ])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_on_the_command_line_opens_its_directory_on_the_file() {
+        let root = scratch();
+        let (startup, _) = parse_args(&argv(&["rc", path_str(&root.join("a/file.txt"))]));
+        assert_eq!(
+            startup,
+            Startup::Panels(vec![StartDir {
+                dir: root.join("a"),
+                focus: Some("file.txt".to_string())
+            }])
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_relative_directory_is_made_absolute() {
+        let (startup, _) = parse_args(&argv(&["rc", "."]));
+        let Startup::Panels(dirs) = startup else { panic!("expected a panels start") };
+        assert_eq!(dirs.len(), 1);
+        assert!(dirs[0].dir.is_absolute(), "{:?}", dirs[0].dir);
+        assert!(dirs[0].dir.is_dir());
+    }
+
+    #[test]
+    fn a_missing_path_on_the_command_line_is_an_error() {
+        let err = super::parse_args(&argv(&["rc", "/no/such/dir/at/all"])).unwrap_err();
+        assert!(err.contains("/no/such/dir/at/all"), "{err}");
     }
 }

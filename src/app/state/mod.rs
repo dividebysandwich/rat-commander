@@ -357,6 +357,9 @@ pub struct AppState {
     /// surviving file after a delete, or the newly renamed/moved item. Stored as
     /// `(panel index, entry name)`.
     pending_focus: Option<(usize, String)>,
+    /// The entry each panel's cursor starts on, when a file was named on the
+    /// command line (`rc DIR/FILE`); consumed by `init()`.
+    start_focus: [Option<String>; 2],
     /// Search/replace terms remembered in memory across editor and viewer
     /// sessions (even on different files), used to prefill their search dialogs.
     pub(in crate::app::state) search_memory: SearchMemory,

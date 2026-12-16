@@ -38,7 +38,11 @@ pub async fn run(startup: crate::Startup, last_dir_file: Option<std::path::PathB
     // is undisturbed.
     crate::util::temp::sweep_stale();
     let (tx, mut rx) = async_bridge::channel();
-    let mut state = AppState::new(tx);
+    let start_dirs = match &startup {
+        crate::Startup::Panels(dirs) => dirs.as_slice(),
+        _ => &[],
+    };
+    let mut state = AppState::with_start_dirs(tx, start_dirs);
     // Generate/discover the `lang/` files and activate the configured language
     // before anything renders.
     crate::l10n::load_languages(state.config.language.as_deref());
@@ -58,7 +62,7 @@ pub async fn run(startup: crate::Startup, last_dir_file: Option<std::path::PathB
     // With no file, a fresh unnamed buffer opens instead (first save prompts
     // for a name via "Save as").
     match startup {
-        crate::Startup::Panels => {}
+        crate::Startup::Panels(_) => {}
         crate::Startup::Edit(file) => {
             state.edit_only = true;
             state.open_path_in_editor(file).await;
