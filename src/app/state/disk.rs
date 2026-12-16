@@ -411,27 +411,7 @@ impl AppState {
 
     /// Kill a process (from the explorer), then refresh the listing.
     pub(in crate::app::state) fn kill_process(&mut self, pid: i32, force: bool) {
-        #[cfg(unix)]
-        {
-            // On Unix we keep the SIGTERM/SIGKILL distinction (graceful vs force).
-            use nix::sys::signal::{Signal, kill};
-            use nix::unistd::Pid;
-            let sig = if force { Signal::SIGKILL } else { Signal::SIGTERM };
-            let _ = kill(Pid::from_raw(pid), sig);
-        }
-        #[cfg(not(unix))]
-        {
-            // Elsewhere (Windows) sysinfo's kill() maps to TerminateProcess, which
-            // has no graceful/force distinction, so `force` is ignored.
-            let _ = force;
-            if pid >= 0 {
-                let mut s = sysinfo::System::new();
-                s.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-                if let Some(p) = s.process(sysinfo::Pid::from_u32(pid as u32)) {
-                    p.kill();
-                }
-            }
-        }
+        let failure = signal_process(pid, force).err();
         if let Some(pv) = self.procview.as_mut() {
             pv.refresh();
         }
@@ -439,6 +419,51 @@ impl AppState {
         // drop out of the lists.
         if self.netview.is_some() {
             self.start_network_scan();
+        }
+        // Said last, so it stays on top of the refreshed views: a refused or
+        // pointless kill must not look like one that worked.
+        if let Some(why) = failure {
+            self.show_error(why);
+        }
+    }
+}
+
+/// Send a process the terminate (or, with `force`, kill) signal. The error is
+/// the message to show: no permission, no such process, or a pid that would
+/// signal more than one process.
+fn signal_process(pid: i32, force: bool) -> Result<(), String> {
+    // 0 is this process's own group and -1 every process the user owns; and
+    // killing rc itself from its own process list is never what was meant.
+    if pid <= 0 || pid as u32 == std::process::id() {
+        return Err(format!("Process {pid} cannot be killed from here"));
+    }
+    #[cfg(unix)]
+    {
+        // On Unix we keep the SIGTERM/SIGKILL distinction (graceful vs force).
+        use nix::errno::Errno;
+        use nix::sys::signal::{Signal, kill};
+        use nix::unistd::Pid;
+        let sig = if force { Signal::SIGKILL } else { Signal::SIGTERM };
+        match kill(Pid::from_raw(pid), sig) {
+            Ok(()) => Ok(()),
+            Err(Errno::EPERM) => {
+                Err(format!("Cannot kill process {pid}: permission denied (it is another user's)"))
+            }
+            Err(Errno::ESRCH) => Err(format!("Process {pid} no longer exists")),
+            Err(e) => Err(format!("Cannot kill process {pid}: {e}")),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        // Elsewhere (Windows) sysinfo's kill() maps to TerminateProcess, which
+        // has no graceful/force distinction, so `force` is ignored.
+        let _ = force;
+        let mut s = sysinfo::System::new();
+        s.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        match s.process(sysinfo::Pid::from_u32(pid as u32)) {
+            Some(p) if p.kill() => Ok(()),
+            Some(_) => Err(format!("Cannot kill process {pid}")),
+            None => Err(format!("Process {pid} no longer exists")),
         }
     }
 }

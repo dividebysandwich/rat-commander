@@ -3198,7 +3198,8 @@ time: the first press puts the cursor away and returns to the top of the list,
 the second closes the explorer. (**`F10`** and **`q`** close it either way.)
 
 **`k`** kills the selected process, **`K`** force-kills it; both ask to confirm —
-they need the cursor, so they do nothing in monitor mode.
+they need the cursor, so they do nothing in monitor mode. A kill that fails says
+why: another user's process (permission denied), or one that has already ended.
 
 A couple of details are platform-specific: on **Unix**, `k`/`K` send SIGTERM
 /SIGKILL (graceful vs. forced), while on **Windows** both terminate the process

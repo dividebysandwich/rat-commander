@@ -7594,3 +7594,37 @@ async fn the_comparison_asks_before_saving_over_a_change_on_disk() {
     assert_eq!(std::fs::read(&l).unwrap(), b"one\nTWO\n");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// A kill that did nothing says so, rather than looking like it worked.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_kill_is_reported() {
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    let message = |st: &AppState| match &st.dialog {
+        Some(Dialog::Message(m)) => m.message.clone(),
+        _ => String::new(),
+    };
+
+    if !nix::unistd::Uid::effective().is_root() {
+        st.kill_process(1, false);
+        assert!(message(&st).contains("permission denied"), "{}", message(&st));
+        st.dialog = None;
+    }
+
+    // A process that has already exited.
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id() as i32;
+    child.wait().unwrap();
+    st.kill_process(pid, false);
+    assert!(message(&st).contains("no longer exists"), "{}", message(&st));
+    st.dialog = None;
+
+    // Pids that would signal a whole group (0) or everything (-1) are refused,
+    // as is rc itself.
+    for pid in [0, -1, std::process::id() as i32] {
+        st.kill_process(pid, true);
+        assert!(message(&st).contains("cannot be killed"), "{pid}: {}", message(&st));
+        st.dialog = None;
+    }
+}
