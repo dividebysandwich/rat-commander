@@ -950,8 +950,7 @@ impl AppState {
                         // Saving still targets the original (remote) path.
                         match std::fs::read(&temp) {
                             Ok(bytes) => {
-                                let text = String::from_utf8_lossy(&bytes).into_owned();
-                                let mut ed = EditorState::new(name, orig_path, &text);
+                                let mut ed = EditorState::from_bytes(name, orig_path, &bytes);
                                 self.prepare_editor(&mut ed);
                                 // No-op for remote paths (keys aren't stable), but
                                 // keeps every editor-open site uniform.

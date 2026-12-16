@@ -8,6 +8,7 @@ pub mod hex;
 pub mod hexrender;
 pub mod render;
 
+use crate::editor::encoding::{self, TextEncoding};
 use crate::vfs::VfsPath;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -67,8 +68,15 @@ pub struct DiffView {
     right_path: VfsPath,
     left: Vec<String>,
     right: Vec<String>,
+    /// Which lines of each side ended in CRLF, so a save writes back the line
+    /// endings the file had (the comparison itself ignores the CR).
+    left_cr: Vec<bool>,
+    right_cr: Vec<bool>,
     left_nl: bool,
     right_nl: bool,
+    /// The encoding each side was read in, and is saved in.
+    left_enc: TextEncoding,
+    right_enc: TextEncoding,
     left_dirty: bool,
     right_dirty: bool,
     rows: Vec<Row>,
@@ -92,8 +100,8 @@ impl DiffView {
         right_path: VfsPath,
         right_data: &[u8],
     ) -> Self {
-        let (left, left_nl) = split_lines(left_data);
-        let (right, right_nl) = split_lines(right_data);
+        let (left, left_cr, left_nl, left_enc) = split_lines(left_data);
+        let (right, right_cr, right_nl, right_enc) = split_lines(right_data);
         let mut v = DiffView {
             left_name,
             right_name,
@@ -101,8 +109,12 @@ impl DiffView {
             right_path,
             left,
             right,
+            left_cr,
+            right_cr,
             left_nl,
             right_nl,
+            left_enc,
+            right_enc,
             left_dirty: false,
             right_dirty: false,
             rows: Vec::new(),
@@ -126,16 +138,46 @@ impl DiffView {
         self.left_dirty || self.right_dirty
     }
 
-    /// Files (path, contents) that have unsaved edits.
-    pub fn pending_saves(&self) -> Vec<(VfsPath, String)> {
+    /// Files (path, bytes) that have unsaved edits, each in the encoding and
+    /// with the line endings it was read with. A line copied in that the
+    /// side's encoding cannot hold is an error (naming it) rather than written
+    /// as something else.
+    pub fn pending_saves(&self) -> Result<Vec<(VfsPath, Vec<u8>)>, String> {
         let mut out = Vec::new();
-        if self.left_dirty {
-            out.push((self.left_path.clone(), reconstruct(&self.left, self.left_nl)));
+        let sides = [
+            (
+                self.left_dirty,
+                &self.left_path,
+                &self.left,
+                &self.left_cr,
+                self.left_nl,
+                self.left_enc,
+            ),
+            (
+                self.right_dirty,
+                &self.right_path,
+                &self.right,
+                &self.right_cr,
+                self.right_nl,
+                self.right_enc,
+            ),
+        ];
+        for (dirty, path, lines, cr, nl, enc) in sides {
+            if !dirty {
+                continue;
+            }
+            let text = reconstruct(lines, cr, nl);
+            let bytes = encoding::encode(&text, enc).map_err(|e| {
+                format!(
+                    "Cannot save {}: \"{}\" has no place in {}, the encoding it was read in",
+                    path.display(),
+                    e.ch,
+                    enc.label()
+                )
+            })?;
+            out.push((path.clone(), bytes));
         }
-        if self.right_dirty {
-            out.push((self.right_path.clone(), reconstruct(&self.right, self.right_nl)));
-        }
-        out
+        Ok(out)
     }
 
     pub fn mark_saved(&mut self) {
@@ -307,14 +349,20 @@ impl DiffView {
         let r = d.right.clone();
         match to {
             // Copy the right block over the left (empty right ⇒ delete left).
+            // Copied lines take the line ending the receiving file mostly
+            // uses, so a Windows file stays CRLF throughout.
             Side::Left => {
-                let repl: Vec<String> = self.right[r].to_vec();
+                let repl: Vec<String> = self.right[r.clone()].to_vec();
+                let cr = mostly_crlf(&self.left_cr, &self.right_cr[r]);
+                self.left_cr.splice(l.clone(), std::iter::repeat_n(cr, repl.len()));
                 self.left.splice(l, repl);
                 self.left_dirty = true;
             }
             // Copy the left block over the right (empty left ⇒ delete right).
             Side::Right => {
-                let repl: Vec<String> = self.left[l].to_vec();
+                let repl: Vec<String> = self.left[l.clone()].to_vec();
+                let cr = mostly_crlf(&self.right_cr, &self.left_cr[l]);
+                self.right_cr.splice(r.clone(), std::iter::repeat_n(cr, repl.len()));
                 self.right.splice(r, repl);
                 self.right_dirty = true;
             }
@@ -383,28 +431,64 @@ enum Op {
     Ins,
 }
 
-/// Split raw bytes into lines (stripping CR), remembering a trailing newline.
-fn split_lines(data: &[u8]) -> (Vec<String>, bool) {
-    if data.is_empty() {
-        return (Vec::new(), false);
+/// Split raw bytes into lines, read in their encoding (see
+/// [`encoding::decode`]). Returns the lines, which of them ended in CRLF (the
+/// CR is not part of the line, so the comparison ignores it), whether the
+/// last line ended in a newline at all, and the encoding.
+fn split_lines(data: &[u8]) -> (Vec<String>, Vec<bool>, bool, TextEncoding) {
+    let (s, enc) = encoding::decode(data);
+    if s.is_empty() {
+        return (Vec::new(), Vec::new(), false, enc);
     }
-    let s = String::from_utf8_lossy(data);
     let trailing = s.ends_with('\n');
-    let mut lines: Vec<String> =
-        s.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect();
+    let mut pieces: Vec<&str> = s.split('\n').collect();
     if trailing {
-        lines.pop(); // drop the empty element produced by the final '\n'
+        pieces.pop(); // drop the empty element produced by the final '\n'
     }
-    (lines, trailing)
+    let last = pieces.len() - 1;
+    let mut lines = Vec::with_capacity(pieces.len());
+    let mut cr = Vec::with_capacity(pieces.len());
+    for (i, piece) in pieces.into_iter().enumerate() {
+        // Only a CR in front of a newline is a line ending; one at the very
+        // end of an unterminated last line is part of its text.
+        let ended = i < last || trailing;
+        match piece.strip_suffix('\r') {
+            Some(line) if ended => {
+                lines.push(line.to_string());
+                cr.push(true);
+            }
+            _ => {
+                lines.push(piece.to_string());
+                cr.push(false);
+            }
+        }
+    }
+    (lines, cr, trailing, enc)
 }
 
-/// Rejoin lines into file content, restoring the trailing newline.
-fn reconstruct(lines: &[String], trailing_nl: bool) -> String {
-    let mut s = lines.join("\n");
-    if trailing_nl && !lines.is_empty() {
-        s.push('\n');
+/// Rejoin lines into file content: each with the line ending it had (CRLF
+/// where `cr` says so), and a newline after the last only if it had one.
+fn reconstruct(lines: &[String], cr: &[bool], trailing_nl: bool) -> String {
+    let mut s = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        s.push_str(line);
+        if i + 1 < lines.len() || trailing_nl {
+            if cr.get(i).copied().unwrap_or(false) {
+                s.push('\r');
+            }
+            s.push('\n');
+        }
     }
     s
+}
+
+/// The line ending for lines copied into a file: CRLF when most of the
+/// receiving file's lines use it — or, for an empty file, most of the copied
+/// ones.
+fn mostly_crlf(receiving: &[bool], copied: &[bool]) -> bool {
+    let from = if receiving.is_empty() { copied } else { receiving };
+    let crlf = from.iter().filter(|&&c| c).count();
+    crlf * 2 > from.len()
 }
 
 /// Line-level LCS diff. Falls back to a prefix/suffix split for very large
@@ -610,7 +694,59 @@ mod tests {
         assert_eq!(v.left, vec!["one", "TWO", "three"]);
         assert!(v.left_dirty);
         assert_eq!(v.deltas.len(), 0, "no differences remain");
-        assert_eq!(reconstruct(&v.left, v.left_nl), "one\nTWO\nthree\n");
+        assert_eq!(reconstruct(&v.left, &v.left_cr, v.left_nl), "one\nTWO\nthree\n");
+    }
+
+    /// Saving writes the file back the way it was read: CRLF line endings stay
+    /// CRLF (lines copied in take them on), and bytes that are not UTF-8 stay
+    /// the same bytes.
+    #[test]
+    fn a_save_keeps_line_endings_and_encoding() {
+        let mut v = DiffView::new(
+            "l".into(),
+            VfsPath::local("/l"),
+            b"one\r\ntwo\r\nthree\r\n",
+            "r".into(),
+            VfsPath::local("/r"),
+            b"one\nTWO\nthree\n",
+        );
+        assert_eq!(v.deltas.len(), 1, "CR is not a difference");
+        v.apply(Side::Left);
+        let saves = v.pending_saves().unwrap();
+        assert_eq!(saves[0].1, b"one\r\nTWO\r\nthree\r\n");
+
+        let mut v = DiffView::new(
+            "l".into(),
+            VfsPath::local("/l"),
+            b"caf\xe9\nold\n",
+            "r".into(),
+            VfsPath::local("/r"),
+            b"caf\xe9\nnew\n",
+        );
+        v.apply(Side::Left);
+        assert_eq!(v.pending_saves().unwrap()[0].1, b"caf\xe9\nnew\n");
+
+        // A line the side's encoding cannot hold is refused, not mangled.
+        let mut v = DiffView::new(
+            "l".into(),
+            VfsPath::local("/l"),
+            b"caf\xe9\n",
+            "r".into(),
+            VfsPath::local("/r"),
+            "check ✓\n".as_bytes(),
+        );
+        v.apply(Side::Left);
+        assert!(v.pending_saves().unwrap_err().contains('✓'));
+    }
+
+    #[test]
+    fn an_unterminated_last_line_keeps_its_cr() {
+        let (lines, cr, nl, _) = split_lines(b"a\r\nb\r");
+        assert_eq!(
+            (lines.as_slice(), cr.as_slice(), nl),
+            (&["a".to_string(), "b\r".to_string()][..], &[true, false][..], false)
+        );
+        assert_eq!(reconstruct(&lines, &cr, nl), "a\r\nb\r");
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 pub mod buffer;
 mod check;
+pub mod encoding;
 pub mod hex;
 mod inspector;
 mod jsontools;
@@ -192,6 +193,8 @@ pub struct EditorState {
     tpl_area: Rect,
     /// The data inspector beside the bytes in hex mode (F8).
     insp: inspector::InspectorState,
+    /// The encoding the file was read in, and is written back in.
+    encoding: encoding::TextEncoding,
 }
 
 /// Above this size a file is opened straight into hex mode (text mode loads the
@@ -292,9 +295,65 @@ impl EditorState {
             tpl: None,
             tpl_area: Rect::default(),
             insp: inspector::InspectorState::default(),
+            encoding: encoding::TextEncoding::Utf8,
         };
         ed.detect_kind();
         ed
+    }
+
+    /// An editor on a file's raw bytes, read in whatever encoding they are in
+    /// (see [`encoding::decode`]) so a save writes them back the same way.
+    pub fn from_bytes(name: String, path: VfsPath, bytes: &[u8]) -> Self {
+        let (text, enc) = encoding::decode(bytes);
+        let mut ed = Self::new(name, path, &text);
+        ed.set_encoding(enc);
+        ed
+    }
+
+    /// Record the encoding the text was read in, and say so when it is not
+    /// UTF-8 (a file in another encoding is easy to mistake for a broken one).
+    pub fn set_encoding(&mut self, enc: encoding::TextEncoding) {
+        self.encoding = enc;
+        if enc != encoding::TextEncoding::Utf8 {
+            self.status = format!(
+                "Not UTF-8: read as {}; it is saved back in the same encoding",
+                enc.label()
+            );
+        }
+    }
+
+    /// The encoding the buffer is saved in.
+    pub fn encoding(&self) -> encoding::TextEncoding {
+        self.encoding
+    }
+
+    /// The whole buffer as the bytes a save writes, in the file's encoding.
+    /// A character that encoding cannot hold is refused — with the cursor put
+    /// on it and an explanation for the user — rather than written as
+    /// something else.
+    pub fn encoded_contents(&mut self) -> Result<Vec<u8>, String> {
+        self.encode_text(self.buf.text(), 0)
+    }
+
+    /// [`Self::block_or_all`], as bytes in the file's encoding.
+    pub fn encoded_block_or_all(&mut self) -> Result<Vec<u8>, String> {
+        let start = self.block_range().map_or(0, |(s, _)| s);
+        self.encode_text(self.block_or_all(), start)
+    }
+
+    fn encode_text(&mut self, text: String, start: usize) -> Result<Vec<u8>, String> {
+        encoding::encode(&text, self.encoding).map_err(|e| {
+            let at = start + e.at;
+            self.cursor = at.min(self.buf.len_chars());
+            self.pending_center = true;
+            format!(
+                "Cannot save: \"{}\" (line {}) has no place in {}, the encoding this file \
+                 was read in. Remove or replace it, then save again.",
+                e.ch,
+                self.buf.char_to_line(at) + 1,
+                self.encoding.label()
+            )
+        })
     }
 
     /// The cursor's 0-based `(line, column)` — the unit remembered across
@@ -1931,7 +1990,9 @@ impl EditorState {
             self.stop_templates();
             // Re-read the file so the text view reflects any saved hex edits.
             if reload && let Ok(data) = std::fs::read(&path) {
-                self.buf = EditorBuffer::from_str(&String::from_utf8_lossy(&data));
+                let (text, enc) = encoding::decode(&data);
+                self.buf = EditorBuffer::from_str(&text);
+                self.set_encoding(enc);
                 self.cursor = 0;
                 self.top_line = 0;
                 self.left_col = 0;

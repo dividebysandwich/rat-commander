@@ -7410,3 +7410,58 @@ async fn a_file_too_large_to_load_whole_is_refused() {
     let err = super::load_file(&big, &path).await.expect_err("too large");
     assert!(err.to_string().contains("larger than"), "{err}");
 }
+
+/// A file that is not UTF-8 opens readably and is saved back byte for byte,
+/// rather than with every such byte replaced by U+FFFD.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_editor_saves_a_non_utf8_file_back_unchanged() {
+    let dir = crate::util::temp::rc_temp_path("test-latin1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("latin1.txt");
+    let original = b"caf\xe9 cr\xe8me \x80\n".to_vec();
+    std::fs::write(&file, &original).unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.open_path_in_editor(file.clone()).await;
+    let ed = st.editor.as_ref().unwrap();
+    assert_eq!(ed.contents(), "café crème €\n", "the letters are shown");
+    assert_eq!(ed.encoding(), crate::editor::encoding::TextEncoding::Windows1252);
+    st.save_editor(false).await;
+    assert_eq!(std::fs::read(&file).unwrap(), original, "saved back byte for byte");
+
+    // A character the file's encoding has no byte for is refused on save.
+    st.editor.as_mut().unwrap().insert_at_cursor("✓");
+    st.save_editor(false).await;
+    assert!(matches!(st.dialog, Some(Dialog::Message(_))), "the refusal is explained");
+    assert_eq!(std::fs::read(&file).unwrap(), original, "and nothing was written");
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A file that exists but cannot be read must not open as an empty buffer,
+/// which the next save would write over it.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_file_does_not_open_as_an_empty_buffer() {
+    use std::os::unix::fs::PermissionsExt;
+    if nix::unistd::Uid::effective().is_root() {
+        return;
+    }
+    let dir = crate::util::temp::rc_temp_path("test-unreadable");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("secret.txt");
+    std::fs::write(&file, b"keep me").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    st.open_path_in_editor(file.clone()).await;
+    assert!(st.editor.is_none(), "no editor on an empty stand-in");
+    assert!(matches!(st.dialog, Some(Dialog::Message(_))), "the error is shown instead");
+
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep me");
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -478,9 +478,13 @@ fn render_status(f: &mut Frame, area: Rect, ed: &EditorState, theme: &Theme) {
     let dirty = if ed.dirty { "[+]" } else { "   " };
     let wrap = if ed.wrap() { " WRAP" } else { "" };
     let mode = if ed.overwrite() { " OVR" } else { "" };
+    let enc = match ed.encoding() {
+        crate::editor::encoding::TextEncoding::Utf8 => "",
+        crate::editor::encoding::TextEncoding::Windows1252 => " CP1252",
+    };
     let name = ellipsize(&ed.name, area.width.saturating_sub(58) as usize);
     let position =
-        format!(" {name} {dirty}{wrap}{mode}  Ln {}/{}  Col {}", line + 1, total, col + 1,);
+        format!(" {name} {dirty}{wrap}{mode}{enc}  Ln {}/{}  Col {}", line + 1, total, col + 1,);
     let style = theme.menubar.add_modifier(Modifier::BOLD);
     let width = area.width as usize;
     // A JSON file's errors: how many, and what the one at the cursor is — in
@@ -548,6 +552,12 @@ fn display_char(c: char, trailing: bool, show_tabs: bool) -> (char, bool) {
     }
     if c == ' ' && trailing {
         return ('\u{00b7}', true);
+    }
+    // Any other control character (a stray ESC, the C1 range a non-UTF-8 file
+    // can bring in) would be sent to the terminal as is — an escape sequence
+    // waiting to happen, and a cell that does not advance. Show a marker.
+    if c.is_control() && c != '\n' && c != '\r' {
+        return ('\u{00bf}', true);
     }
     (c, false)
 }

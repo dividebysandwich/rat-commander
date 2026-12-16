@@ -192,7 +192,7 @@ impl AppState {
             Ok(data) => {
                 let vpath = VfsPath::local(&path);
                 let name = vpath.file_name();
-                let mut ed = EditorState::new(name, vpath, &String::from_utf8_lossy(&data));
+                let mut ed = EditorState::from_bytes(name, vpath, &data);
                 self.prepare_editor(&mut ed);
                 match line {
                     Some(l) => ed.restore_position(l.saturating_sub(1), 0),
@@ -269,9 +269,10 @@ impl AppState {
                 match tokio::fs::read(&path).await {
                     Ok(data) => {
                         let name = crate::vfs::VfsPath::local(&path).file_name();
-                        let text = String::from_utf8_lossy(&data).into_owned();
+                        let (text, enc) = crate::editor::encoding::decode(&data);
                         if let Some(ed) = self.editor.as_mut() {
                             ed.load_text(name, crate::vfs::VfsPath::local(&path), &text);
+                            ed.set_encoding(enc);
                             Self::restore_editor_position(ed);
                         }
                     }
@@ -280,7 +281,7 @@ impl AppState {
             }
             BrowseKind::Insert => match tokio::fs::read(&path).await {
                 Ok(data) => {
-                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let (text, _) = crate::editor::encoding::decode(&data);
                     if let Some(ed) = self.editor.as_mut() {
                         ed.insert_at_cursor(&text);
                     }
@@ -288,10 +289,14 @@ impl AppState {
                 Err(e) => self.show_error(format!("Cannot read file: {e}")),
             },
             BrowseKind::CopyTo => {
-                let Some(text) = self.editor.as_ref().map(|e| e.block_or_all()) else {
+                let Some(bytes) = self.editor.as_mut().map(|e| e.encoded_block_or_all()) else {
                     return;
                 };
-                match tokio::fs::write(&path, text.as_bytes()).await {
+                let bytes = match bytes {
+                    Ok(b) => b,
+                    Err(msg) => return self.show_error(msg),
+                };
+                match tokio::fs::write(&path, &bytes).await {
                     Ok(()) => self.reload_all().await,
                     Err(e) => self.show_error(format!("Cannot write file: {e}")),
                 }
@@ -723,8 +728,7 @@ impl AppState {
         if local {
             match load_file(&backend, &path).await {
                 Ok(data) => {
-                    let text = String::from_utf8_lossy(&data).into_owned();
-                    let mut ed = EditorState::new(name, path, &text);
+                    let mut ed = EditorState::from_bytes(name, path, &data);
                     self.prepare_editor(&mut ed);
                     Self::restore_editor_position(&mut ed);
                     self.editor = Some(ed);
@@ -849,10 +853,15 @@ impl AppState {
             }
             return;
         }
-        let text = std::fs::read(&abs)
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
-            .unwrap_or_default();
-        let mut ed = EditorState::new(name, vpath, &text);
+        // Only a file that does not exist yet starts out empty: one that cannot
+        // be read must not open as an empty buffer, which a save would then
+        // write over it.
+        let bytes = match std::fs::read(&abs) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return self.show_error(format!("Cannot open file: {e}")),
+        };
+        let mut ed = EditorState::from_bytes(name, vpath, &bytes);
         self.prepare_editor(&mut ed);
         Self::restore_editor_position(&mut ed);
         self.editor = Some(ed);
@@ -976,13 +985,17 @@ impl AppState {
             }
             return;
         }
-        let contents = ed.contents();
         let path = ed.path.clone();
+        let contents = match self.editor.as_mut().map(|e| e.encoded_contents()) {
+            Some(Ok(bytes)) => bytes,
+            Some(Err(msg)) => return self.show_error(msg),
+            None => return,
+        };
         let backend = match self.registry.resolve(&path) {
             Ok(b) => b,
             Err(e) => return self.show_error(format!("Cannot save file: {e}")),
         };
-        match write_file(&backend, &path, contents.as_bytes()).await {
+        match write_file(&backend, &path, &contents).await {
             Ok(()) => {
                 // Editing a config file (themes.toml, the F2 menu, rc.ext, a
                 // binary template) applies immediately on save.
@@ -1023,11 +1036,12 @@ impl AppState {
     /// Write the editor buffer to `dest` (from the "Save as" dialog) and retarget
     /// the editor at the new path on success.
     pub(in crate::app::state) async fn do_save_as(&mut self, dest: std::path::PathBuf) {
-        let Some(ed) = self.editor.as_ref() else {
-            return;
+        let contents = match self.editor.as_mut().map(|e| e.encoded_contents()) {
+            Some(Ok(bytes)) => bytes,
+            Some(Err(msg)) => return self.show_error(msg),
+            None => return,
         };
-        let contents = ed.contents();
-        match tokio::fs::write(&dest, contents.as_bytes()).await {
+        match tokio::fs::write(&dest, &contents).await {
             Ok(()) => {
                 let name = dest
                     .file_name()
@@ -1309,8 +1323,9 @@ impl AppState {
 
     /// Write the diff view's changed buffers back to disk.
     pub(in crate::app::state) async fn save_diff(&mut self) {
-        let saves = match self.diffview.as_ref() {
-            Some(dv) => dv.pending_saves(),
+        let saves = match self.diffview.as_ref().map(|dv| dv.pending_saves()) {
+            Some(Ok(saves)) => saves,
+            Some(Err(msg)) => return self.show_error(msg),
             None => return,
         };
         if saves.is_empty() {
@@ -1320,7 +1335,7 @@ impl AppState {
         for (path, contents) in saves {
             match self.registry.resolve(&path) {
                 Ok(backend) => {
-                    if let Err(e) = write_file(&backend, &path, contents.as_bytes()).await {
+                    if let Err(e) = write_file(&backend, &path, &contents).await {
                         self.show_error(format!("Save failed: {e}"));
                         ok = false;
                     }

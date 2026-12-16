@@ -1503,6 +1503,15 @@ opens that file, and the name may point into a subdirectory of the panel's
 directory (`notes/todo.txt`). It works wherever the panel is pointed: on disk,
 inside a writable archive, or on a remote server.
 
+**Files that are not UTF-8.** A file whose bytes are valid UTF-8 is edited as
+UTF-8. Any other file is read as **Windows-1252** (which covers Latin-1), so
+accented letters in an old text file show correctly, the status bar says
+**CP1252**, and saving writes every byte back exactly as it was. A character
+that encoding has no byte for (typed or pasted in) is refused when you save,
+with the cursor put on it, rather than written as something else. File compare
+keeps each file's encoding the same way, and its line endings: a CRLF file is
+saved with CRLF. Control characters in a file are shown as `¿`.
+
 **Launching straight into the editor.** Open a file in the editor without going
 through the panels by starting the program as **`rc /edit <file>`** (a missing
 file opens an empty buffer so you can create it). Omit the filename entirely —
