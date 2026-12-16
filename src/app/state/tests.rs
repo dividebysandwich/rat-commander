@@ -2091,6 +2091,11 @@ async fn the_wheel_and_shift_page_keys_scroll_the_console_backdrop() {
     assert_eq!(st.console.scroll_offset(), 10, "going back needs the backdrop showing");
     st.handle_key(shift(KeyCode::PageDown)).await;
     assert_eq!(st.console.scroll_offset(), 0, "coming forward always works");
+
+    // Off the panels while they cover the backdrop (here the menu bar), the
+    // wheel leaves the hidden console alone.
+    st.handle_mouse(MouseEvent { row: 0, ..wheel(false) }).await;
+    assert_eq!(st.console.scroll_offset(), 0, "a covered backdrop is not scrolled");
 }
 
 #[tokio::test]

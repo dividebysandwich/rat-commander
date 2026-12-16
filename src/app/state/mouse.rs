@@ -433,9 +433,11 @@ impl AppState {
     }
 
     /// Wheel off the panels: scroll the console backdrop, three lines a notch
-    /// (up goes back into the history). Does nothing until the shell has output.
+    /// (up goes back into the history). Does nothing until the shell has output,
+    /// nor while the panels cover the backdrop (the pointer is then over a bar or
+    /// a Details view), unless the view is still scrolled back.
     fn scroll_console_wheel(&mut self, down: bool) {
-        if self.console.is_used() {
+        if self.console.is_used() && (self.backdrop_exposed() || self.console.scroll_offset() > 0) {
             self.console.scroll_by(if down { -3 } else { 3 });
         }
     }
