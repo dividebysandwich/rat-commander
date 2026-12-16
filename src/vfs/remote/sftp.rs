@@ -4,7 +4,7 @@ use super::{Connection, RemoteCreds, SshSession, ssh_connect};
 use crate::util::{Error, Result};
 use crate::vfs::{BoxRead, BoxWrite, Capabilities, Vfs, VfsEntry, VfsKind, VfsPath, WriteMeta};
 use russh_sftp::client::SftpSession;
-use russh_sftp::protocol::{FileAttributes, FileType};
+use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags};
 use std::time::{Duration, UNIX_EPOCH};
 
 pub struct SftpFs {
@@ -123,8 +123,23 @@ impl Vfs for SftpFs {
         Ok(Box::new(f))
     }
 
-    async fn open_write(&self, path: &VfsPath, _meta: WriteMeta) -> Result<BoxWrite> {
-        let f = self.sftp.create(path_str(path)).await.map_err(|e| Error::other(e.to_string()))?;
+    async fn open_write(&self, path: &VfsPath, meta: WriteMeta) -> Result<BoxWrite> {
+        if !meta.append {
+            let f =
+                self.sftp.create(path_str(path)).await.map_err(|e| Error::other(e.to_string()))?;
+            return Ok(Box::new(f));
+        }
+        // Appending: open without truncating, and start writing at the end. The
+        // client tracks its own write offset, so the seek is what puts the bytes
+        // after the existing ones (a server honouring APPEND would anyway).
+        use tokio::io::AsyncSeekExt;
+        let flags = OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::APPEND;
+        let mut f = self
+            .sftp
+            .open_with_flags(path_str(path), flags)
+            .await
+            .map_err(|e| Error::other(e.to_string()))?;
+        f.seek(std::io::SeekFrom::End(0)).await?;
         Ok(Box::new(f))
     }
 

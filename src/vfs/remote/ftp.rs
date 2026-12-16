@@ -194,14 +194,19 @@ impl Vfs for FtpFs {
         }))
     }
 
-    async fn open_write(&self, path: &VfsPath, _meta: WriteMeta) -> Result<BoxWrite> {
+    async fn open_write(&self, path: &VfsPath, meta: WriteMeta) -> Result<BoxWrite> {
         let conn = self.conn.clone();
         let path = path_str(path);
         // Stream the engine's bytes straight to the FTP data connection; the
         // write side blocks at network speed, so progress tracks the upload.
+        // APPE appends where STOR replaces.
         Ok(pipe_upload(64 * 1024, move |mut rx| async move {
             let mut guard = conn.lock().await;
-            let mut stream = guard.put_with_stream(&path).await.map_err(io_err)?;
+            let mut stream = if meta.append {
+                guard.append_with_stream(&path).await.map_err(io_err)?
+            } else {
+                guard.put_with_stream(&path).await.map_err(io_err)?
+            };
             tokio::io::copy(&mut rx, &mut stream).await?;
             stream.finish().await.map_err(io_err)?;
             Ok(())

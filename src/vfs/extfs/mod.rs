@@ -182,7 +182,12 @@ impl Vfs for ExtfsFs {
         Ok(Box::new(MemReader::new(data)))
     }
 
-    async fn open_write(&self, path: &VfsPath, _meta: WriteMeta) -> Result<BoxWrite> {
+    async fn open_write(&self, path: &VfsPath, meta: WriteMeta) -> Result<BoxWrite> {
+        // `copyin` replaces a member; there is no way to add to one, and
+        // replacing it would lose exactly what an append meant to keep.
+        if meta.append {
+            return Err(Error::Unsupported);
+        }
         let script = self.script.clone();
         let container = container_of(path)?.clone();
         let inner = inner_rel(path);

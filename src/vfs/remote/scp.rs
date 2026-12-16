@@ -173,9 +173,9 @@ impl Vfs for ScpFs {
         }))
     }
 
-    async fn open_write(&self, path: &VfsPath, _meta: WriteMeta) -> Result<BoxWrite> {
+    async fn open_write(&self, path: &VfsPath, meta: WriteMeta) -> Result<BoxWrite> {
         let handle = self.handle.clone();
-        let path = path_str(path);
+        let command = write_command(&path_str(path), meta.append);
         // Pipe the engine's bytes to `cat > path` over a fresh channel and stream
         // them as they arrive, so the progress bar tracks the real upload.
         Ok(pipe_upload(64 * 1024, move |rx| async move {
@@ -184,7 +184,7 @@ impl Vfs for ScpFs {
                 .await
                 .map_err(|e| std::io::Error::other(format!("channel open failed: {e}")))?;
             channel
-                .exec(true, format!("cat > {}", shell_quote(&path)))
+                .exec(true, command)
                 .await
                 .map_err(|e| std::io::Error::other(format!("exec failed: {e}")))?;
             // Stream the engine's bytes to the remote `cat`, then EOF so it
@@ -238,4 +238,21 @@ impl Vfs for ScpFs {
 async fn run_ok(handle: &SshHandle, cmd: &str) -> Result<()> {
     let (_, code) = exec_capture(handle, cmd).await?;
     if code == 0 { Ok(()) } else { Err(Error::other(format!("remote command failed: {cmd}"))) }
+}
+/// The remote command that writes a file from stdin: `cat >` replaces it, and
+/// `cat >>` appends to it.
+fn write_command(path: &str, append: bool) -> String {
+    let redirect = if append { ">>" } else { ">" };
+    format!("cat {redirect} {}", shell_quote(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_command;
+
+    #[test]
+    fn appending_redirects_with_double_angle() {
+        assert_eq!(write_command("/srv/a b.txt", false), "cat > '/srv/a b.txt'");
+        assert_eq!(write_command("/srv/a b.txt", true), "cat >> '/srv/a b.txt'");
+    }
 }

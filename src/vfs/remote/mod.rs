@@ -7,6 +7,8 @@
 
 pub mod auth;
 pub mod ftp;
+#[cfg(test)]
+mod live_tests;
 pub mod scp;
 pub mod sftp;
 pub mod sshconfig;

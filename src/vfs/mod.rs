@@ -181,7 +181,9 @@ pub struct WriteMeta {
     pub mode: Option<u32>,
     pub mtime: Option<SystemTime>,
     /// Open the destination for appending instead of truncating (used by the
-    /// overwrite dialog's "Append" choice). Backends that can't append ignore it.
+    /// overwrite dialog's "Append" choice). A backend that can't append must
+    /// refuse (`Unsupported`) rather than replace the file, which would lose
+    /// exactly the data the append meant to keep.
     pub append: bool,
 }
 
