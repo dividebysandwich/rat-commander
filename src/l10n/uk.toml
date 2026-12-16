@@ -836,3 +836,6 @@ code = "uk"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "змінено після попереднього перегляду"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(файли тут)"

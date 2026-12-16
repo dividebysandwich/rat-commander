@@ -836,3 +836,6 @@ code = "zh-Hans"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "预览后已更改"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(此处的文件)"

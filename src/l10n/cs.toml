@@ -836,3 +836,6 @@ code = "cs"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "změněno od náhledu"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(soubory zde)"

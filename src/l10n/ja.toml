@@ -836,3 +836,6 @@ code = "ja"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "プレビュー後に変更されました"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(ここのファイル)"

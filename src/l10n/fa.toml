@@ -840,3 +840,6 @@ rtl = true
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "پس از پیش‌نمایش تغییر کرده است"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(فایل‌های اینجا)"

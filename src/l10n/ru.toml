@@ -836,3 +836,6 @@ code = "ru"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "изменено после предварительного просмотра"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(файлы здесь)"

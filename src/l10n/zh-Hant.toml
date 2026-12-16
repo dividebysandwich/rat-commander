@@ -836,3 +836,6 @@ code = "zh-Hant"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "預覽後已變更"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(此處的檔案)"

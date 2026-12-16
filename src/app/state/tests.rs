@@ -5986,11 +5986,18 @@ async fn disk_explorer_deletes_the_file_under_the_cursor() {
     let file = sub.join("huge.bin");
     std::fs::write(&file, vec![0u8; 64]).unwrap();
 
+    // Never touch the real trash; the temp home shares the files' filesystem.
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let _guard = crate::trash::test_home::TempHome::set(&home);
+
     let (tx, _rx) = async_bridge::channel();
     let mut st = AppState::new(tx);
+    st.config.use_trash = true;
     let mut dv = DiskView::new(dir.clone());
     dv.scanning = false;
     dv.entries = crate::disk::scan_dir(&dir);
+    dv.entries.retain(|e| e.name == "cache");
     st.diskview = Some(dv);
     // Draw once so the renderer records where the box's file rows landed — the
     // cursor only steps onto files that are really on screen.
@@ -6007,14 +6014,60 @@ async fn disk_explorer_deletes_the_file_under_the_cursor() {
     st.apply_disk_signal(sig).await;
     assert!(st.dialog.is_some(), "deleting asks first");
 
-    // Confirming removes it from disk and from the box, right away.
+    // Confirming moves it to the trash (the trash is on), and off the box,
+    // right away.
     st.handle_dialog_result(DialogResult::Submit(Submit::DeleteDiskFile(file.clone()))).await;
     assert!(!file.exists(), "the file is gone");
+    let trashed = crate::trash::home_trash_files().unwrap().join("huge.bin");
+    assert_eq!(std::fs::read(&trashed).unwrap().len(), 64, "into the trash, not oblivion");
     let dv = st.diskview.as_ref().unwrap();
     assert!(dv.entries[0].files.is_empty(), "and off the box's list at once");
     assert!(dv.entries[0].size < before, "the box shrank by the file's size");
     assert!(!dv.scanning, "without re-walking the subtree");
 
+    // With the trash off it is deleted for good.
+    st.config.use_trash = false;
+    let other = sub.join("other.bin");
+    std::fs::write(&other, b"x").unwrap();
+    st.delete_disk_file(other.clone());
+    assert!(!other.exists());
+    assert!(!crate::trash::home_trash_files().unwrap().join("other.bin").exists());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The files sitting directly in a directory get a box of their own in the
+/// disk explorer, so they count towards the total and can be picked.
+#[tokio::test]
+async fn the_disk_explorer_shows_the_files_in_the_directory_itself() {
+    use crate::disk::DiskView;
+    let dir = temp_dir("dskloose");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/in-sub.bin"), vec![0u8; 100]).unwrap();
+    std::fs::write(dir.join("loose.bin"), vec![0u8; 300]).unwrap();
+
+    let mut tree = crate::sizes::SizeTree::default();
+    let root = tree.ensure(&dir);
+    let sub = tree.ensure(&dir.join("sub"));
+    tree.add_file(sub, &dir.join("sub/in-sub.bin"), 100);
+    tree.add_file(root, &dir.join("loose.bin"), 300);
+
+    let mut dv = DiskView::new(dir.clone());
+    dv.sync_from(&tree);
+    let names: Vec<String> = dv.entries.iter().map(|e| e.label()).collect();
+    assert_eq!(names, ["(files here)", "sub"], "largest first");
+    assert_eq!(dv.total(), 400, "the loose files count");
+    assert!(dv.entries[0].is_loose());
+    assert_eq!(dv.entries[0].files[0].rel, "loose.bin");
+    dv.selected = 0;
+    assert_eq!(dv.selected_dir(), None, "nothing to step into");
+
+    // Forgetting a deleted file takes it out of every total.
+    tree.forget_file(&dir.join("loose.bin"), 300);
+    let (own, own_files) = tree.own_of(&dir);
+    assert_eq!((own, own_files.len()), (0, 0));
+    assert_eq!(tree.total_of(&dir).0, 100);
+    assert!(tree.get(&dir).unwrap().top_files.iter().all(|f| f.rel != "loose.bin"));
     std::fs::remove_dir_all(&dir).ok();
 }
 

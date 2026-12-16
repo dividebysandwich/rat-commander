@@ -836,3 +836,6 @@ code = "hi"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "पूर्वावलोकन के बाद बदला गया"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(यहाँ की फ़ाइलें)"

@@ -19,6 +19,28 @@ pub struct DiskEntry {
     pub files: Vec<FileEntry>,
 }
 
+/// The name of the box holding the files that sit directly in the current
+/// directory (no subdirectory can be called this).
+pub const LOOSE: &str = ".";
+
+impl DiskEntry {
+    /// The box of files directly in the current directory, rather than a
+    /// subdirectory.
+    pub fn is_loose(&self) -> bool {
+        self.name == LOOSE
+    }
+
+    /// The name shown for the box.
+    pub fn label(&self) -> String {
+        if self.is_loose() { crate::l10n::tr("(files here)") } else { self.name.clone() }
+    }
+
+    /// The directory the box's files are relative to.
+    pub fn dir(&self, cwd: &Path) -> PathBuf {
+        if self.is_loose() { cwd.to_path_buf() } else { cwd.join(&self.name) }
+    }
+}
+
 /// A single large file inside a box's subtree.
 #[derive(Debug, Clone)]
 pub struct FileEntry {
@@ -128,7 +150,22 @@ impl DiskView {
     /// crawler has made progress, so the treemap fills in live instead of
     /// waiting behind a progress bar.
     pub fn sync_from(&mut self, tree: &crate::sizes::SizeTree) {
-        let fresh = tree.children_of(&self.cwd);
+        let mut fresh = tree.children_of(&self.cwd);
+        // The files sitting directly in this directory get a box of their own,
+        // so their bytes count and they can be picked like any others.
+        let (own, own_files) = tree.own_of(&self.cwd);
+        if own > 0 {
+            let loose = crate::sizes::DirInfo {
+                name: LOOSE.to_string(),
+                path: self.cwd.clone(),
+                total: own,
+                complete: true,
+                top_files: own_files,
+                has_children: false,
+            };
+            let at = fresh.iter().position(|c| c.total < own).unwrap_or(fresh.len());
+            fresh.insert(at, loose);
+        }
         let (_, complete) = tree.total_of(&self.cwd);
         self.scanning = !complete;
         self.dirs_seen = tree.dirs_seen;
@@ -314,14 +351,20 @@ impl DiskView {
         let k = self.on_file()?;
         let entry = self.entries.get(self.selected)?;
         let file = entry.files.get(k)?;
-        let path = self.cwd.join(&entry.name).join(&file.rel);
-        Some((path, format!("{}/{}", entry.name, file.rel)))
+        let path = entry.dir(&self.cwd).join(&file.rel);
+        let label = if entry.is_loose() {
+            file.rel.clone()
+        } else {
+            format!("{}/{}", entry.name, file.rel)
+        };
+        Some((path, label))
     }
 
-    /// The directory the cursor points at: the selected box.
+    /// The directory the cursor points at: the selected box (none for the
+    /// box of loose files, which is the current directory itself).
     pub fn selected_dir(&self) -> Option<PathBuf> {
         let entry = self.entries.get(self.selected)?;
-        Some(self.cwd.join(&entry.name))
+        (!entry.is_loose()).then(|| self.cwd.join(&entry.name))
     }
 
     fn delete_request(&self) -> DiskSignal {
@@ -336,7 +379,7 @@ impl DiskView {
     /// away instead of waiting for a rescan.
     pub fn note_file_deleted(&mut self, path: &Path) {
         for (i, entry) in self.entries.iter_mut().enumerate() {
-            let dir = self.cwd.join(&entry.name);
+            let dir = entry.dir(&self.cwd);
             let Some(k) = entry.files.iter().position(|f| dir.join(&f.rel) == path) else {
                 continue;
             };

@@ -836,3 +836,6 @@ code = "sr"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "промењено од прегледа"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(датотеке овде)"

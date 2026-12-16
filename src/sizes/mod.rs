@@ -87,6 +87,10 @@ pub struct Node {
     pub listed: bool,
     /// The largest files anywhere beneath this directory, largest first.
     pub top_files: Vec<FileEntry>,
+    /// The largest of the files counted in `own` (those directly in this
+    /// directory), largest first — what the disk explorer's "files here" box
+    /// lists.
+    pub own_files: Vec<FileEntry>,
     /// How many things this node is still waiting on: its own pending listing,
     /// plus one per queued child subtree. At zero the node is `complete` and
     /// its parent's count drops by one, cascading up.
@@ -164,6 +168,7 @@ impl SizeTree {
             complete: false,
             listed: false,
             top_files: Vec::new(),
+            own_files: Vec::new(),
             outstanding: 0,
         });
         if let Some(p) = parent {
@@ -176,7 +181,16 @@ impl SizeTree {
     /// Credit `size` bytes for the file at `full` to `id` and every ancestor,
     /// offering it to each one's largest-files list.
     pub fn add_file(&mut self, id: NodeId, full: &Path, size: u64) {
-        self.nodes[id.ix()].own += size;
+        let node = &mut self.nodes[id.ix()];
+        node.own += size;
+        if accepts(&node.own_files, size)
+            && let Ok(rel) = full.strip_prefix(&node.path)
+        {
+            insert_top(
+                &mut node.own_files,
+                FileEntry { rel: rel.to_string_lossy().into_owned(), size },
+            );
+        }
         let mut cur = Some(id);
         while let Some(c) = cur {
             let n = &mut self.nodes[c.ix()];
@@ -290,6 +304,34 @@ impl SizeTree {
             .collect();
         out.sort_by(|a, b| b.total.cmp(&a.total).then(a.name.cmp(&b.name)));
         out
+    }
+
+    /// The bytes of the files directly in `path` (not in a subdirectory the
+    /// tree has), and the largest of them.
+    pub fn own_of(&self, path: &Path) -> (u64, Vec<FileEntry>) {
+        self.get(path).map_or((0, Vec::new()), |n| (n.own, n.own_files.clone()))
+    }
+
+    /// Take a deleted file out of the totals and file lists of every directory
+    /// that counted it, so a crawl still in flight cannot bring it back.
+    pub fn forget_file(&mut self, full: &Path, size: u64) {
+        // The deepest directory the tree has for it: where it was counted.
+        let mut cur = full.ancestors().skip(1).find_map(|a| self.index.get(a).copied());
+        let mut first = true;
+        while let Some(c) = cur {
+            let n = &mut self.nodes[c.ix()];
+            n.total = n.total.saturating_sub(size);
+            let rel = full.strip_prefix(&n.path).map(|r| r.to_string_lossy().into_owned());
+            if let Ok(rel) = rel {
+                n.top_files.retain(|f| f.rel != rel);
+                if first {
+                    n.own = n.own.saturating_sub(size);
+                    n.own_files.retain(|f| f.rel != rel);
+                }
+            }
+            first = false;
+            cur = n.parent;
+        }
     }
 
     /// The subtree total for `path`, and whether it is final.

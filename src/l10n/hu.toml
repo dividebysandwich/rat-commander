@@ -836,3 +836,6 @@ code = "hu"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "az előnézet óta megváltozott"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(itteni fájlok)"

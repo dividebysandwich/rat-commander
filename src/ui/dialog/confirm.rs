@@ -525,15 +525,29 @@ impl ConfirmDialog {
     /// Confirm deleting one file picked out inside a disk-explorer box. The
     /// label is the `dir/relative/path` shown in the treemap, so it is obvious
     /// which of the listed big files is about to go.
-    pub fn delete_disk_file(label: &str, path: std::path::PathBuf) -> Self {
-        Self::yes_no(
-            "Delete",
-            format!("Delete \"{label}\"?"),
+    /// `trash`: the file goes to the trash rather than being deleted for good.
+    pub fn delete_disk_file(label: &str, path: std::path::PathBuf, trash: bool) -> Self {
+        if trash {
+            return Self::yes_no(
+                "Move to Trash",
+                format!("Move \"{label}\" to the Trash?"),
+                Submit::DeleteDiskFile(path),
+                "Move",
+                "Cancel",
+                None,
+            );
+        }
+        let mut d = Self::yes_no(
+            "Delete permanently",
+            format!("Permanently delete \"{label}\"? It cannot be restored."),
             Submit::DeleteDiskFile(path),
-            "Yes",
-            "No",
+            "Delete",
+            "Cancel",
             None,
-        )
+        );
+        d.danger = true;
+        d.focus = 1;
+        d
     }
 
     /// Confirm killing a process (from the process explorer).

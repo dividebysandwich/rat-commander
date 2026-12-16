@@ -3145,7 +3145,13 @@ files a box advertises can be picked out directly, instead of vanishing the
 moment you dive into the directory. The top bar names whatever the cursor is on:
 the box's name, size and share of the total, or the selected file's path and
 size. **`Del`** (or **`F8`**) deletes the selected file after a confirmation, and
-the box shrinks and drops the row immediately — no rescan of the subtree.
+the box shrinks and drops the row immediately — no rescan of the subtree. With
+*Use the trash* on (the default), the file goes to the **trash**, as an F8 in the
+panels would send it; with it off, the confirmation says the delete is permanent.
+
+**Files directly in the directory** have a box of their own, **(files here)**,
+sized by their total and listing the largest of them — so they count towards the
+total and can be picked and deleted like any others.
 
 **Enter** still dives into a subdirectory (whether or not a file is selected),
 **Backspace** goes up, **`g`** (or **Ctrl-Enter**) exits and points the active

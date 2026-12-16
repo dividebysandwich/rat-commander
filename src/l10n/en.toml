@@ -845,3 +845,6 @@ code = "en"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "changed since the preview"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(files here)"

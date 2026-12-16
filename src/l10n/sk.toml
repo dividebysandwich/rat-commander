@@ -836,3 +836,6 @@ code = "sk"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "zmenené od náhľadu"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(súbory tu)"

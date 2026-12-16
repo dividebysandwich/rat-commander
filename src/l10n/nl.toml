@@ -836,3 +836,6 @@ code = "nl"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "gewijzigd sinds het voorbeeld"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(bestanden hier)"

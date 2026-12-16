@@ -836,3 +836,6 @@ code = "fr"
 
 # -- Synchronize: steps skipped at run time --
 "changed since the preview" = "modifié depuis l'aperçu"
+
+# -- Disk explorer: files directly in the current directory --
+"(files here)" = "(fichiers ici)"

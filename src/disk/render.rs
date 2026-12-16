@@ -148,7 +148,12 @@ impl Cursor {
     fn detail(&self, entry: Option<&DiskEntry>) -> Option<(String, u64)> {
         let entry = entry?;
         let file = entry.files.get(self.file?)?;
-        Some((format!("{}/{}", entry.name, file.rel), file.size))
+        let shown = if entry.is_loose() {
+            file.rel.clone()
+        } else {
+            format!("{}/{}", entry.name, file.rel)
+        };
+        Some((shown, file.size))
     }
 }
 
@@ -192,7 +197,7 @@ fn render_header(
                     Style::default().fg(theme.panel_border_active).bg(theme.panel_bg),
                 ),
                 Span::styled(
-                    ellipsize(&e.name, area.width.saturating_sub(28) as usize),
+                    ellipsize(&e.label(), area.width.saturating_sub(28) as usize),
                     Style::default()
                         .fg(cursor_accent(theme))
                         .bg(theme.panel_bg)
@@ -301,7 +306,7 @@ fn draw_box(
     };
     let size_style = Style::default().fg(color).bg(theme.panel_bg);
 
-    let name = ellipsize(&entry.name, bi.width as usize);
+    let name = ellipsize(&entry.label(), bi.width as usize);
     let size = human_gb(entry.size);
     if bi.height < 2 {
         // One interior row: show the name only.

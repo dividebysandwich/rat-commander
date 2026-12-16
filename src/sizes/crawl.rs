@@ -72,6 +72,11 @@ impl Crawler {
         f(&lock(&self.tree))
     }
 
+    /// Change the cache (taking out a file the user deleted, say).
+    pub fn with_tree_mut<R>(&self, f: impl FnOnce(&mut SizeTree) -> R) -> R {
+        f(&mut lock(&self.tree))
+    }
+
     /// Whether a crawl is in flight — drives both the "scanning…" readout and
     /// the animation tick, so a settled cache costs no CPU at all.
     pub fn is_running(&self) -> bool {

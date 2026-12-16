@@ -343,8 +343,9 @@ impl AppState {
             }
             DiskSignal::DeleteFile { path, label } => {
                 if self.config.confirm_delete {
+                    let trash = self.config.use_trash && crate::trash::is_available();
                     self.dialog =
-                        Some(Dialog::Confirm(ConfirmDialog::delete_disk_file(&label, path)));
+                        Some(Dialog::Confirm(ConfirmDialog::delete_disk_file(&label, path, trash)));
                 } else {
                     self.delete_disk_file(path);
                 }
@@ -355,14 +356,44 @@ impl AppState {
     /// Delete one file the disk explorer's cursor picked out of a box, then fold
     /// the loss into the treemap in place — the box shrinks and the file drops
     /// off its list immediately, without re-walking the whole subtree.
+    ///
+    /// With the trash turned on (the default) the file goes to the trash, as an
+    /// F8 in the panels would send it — never straight to oblivion behind the
+    /// user's back.
     pub(in crate::app::state) fn delete_disk_file(&mut self, path: PathBuf) {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {
-                if let Some(dv) = self.diskview.as_mut() {
-                    dv.note_file_deleted(&path);
+        let size = std::fs::symlink_metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if self.config.use_trash && crate::trash::is_available() {
+            match crate::trash::reserve(&path) {
+                Ok(plan) if plan.same_device => {
+                    if let Err(e) = std::fs::rename(&path, &plan.dest) {
+                        crate::trash::rollback(&plan);
+                        return self.show_error(format!(
+                            "Cannot move {} to the trash: {e}",
+                            path.display()
+                        ));
+                    }
+                }
+                // On another filesystem than the trash, the file has to be
+                // copied there: a transfer of its own, with progress and Abort.
+                Ok(plan) => {
+                    crate::trash::rollback(&plan);
+                    self.start_op(OpKind::Trash, vec![VfsPath::local(&path)], None, None, None);
+                }
+                Err(e) => {
+                    return self
+                        .show_error(format!("Cannot move {} to the trash: {e}", path.display()));
                 }
             }
-            Err(e) => self.show_error(format!("Cannot delete {}: {e}", path.display())),
+        } else if let Err(e) = std::fs::remove_file(&path) {
+            return self.show_error(format!("Cannot delete {}: {e}", path.display()));
+        }
+        if let Some(dv) = self.diskview.as_mut() {
+            dv.note_file_deleted(&path);
+        }
+        // The shared size cache forgets it too, or a crawl still running would
+        // put it back on the next refresh.
+        if let Some(crawler) = self.sizes.as_ref() {
+            crawler.with_tree_mut(|t| t.forget_file(&path, size));
         }
     }
 
