@@ -234,6 +234,7 @@ async fn write_via_helper(
     let (total, name) = (spec.image_size, spec.image_name.clone());
 
     // The helper prints a committed-byte count after each sync; relay it.
+    let mut aborted = false;
     loop {
         tokio::select! {
             line = lines.next_line() => match line {
@@ -245,11 +246,16 @@ async fn write_via_helper(
                 _ => break, // EOF or read error: the helper has finished
             },
             _ = cancel.cancelled() => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return TaskOutcome::Cancelled;
+                aborted = true;
+                break;
             }
         }
+    }
+    if aborted {
+        // Closing the progress pipe stops the writer at its next report.
+        drop(lines);
+        stop_privileged(&mut child).await;
+        return TaskOutcome::Cancelled;
     }
 
     let status = match child.wait().await {
@@ -274,27 +280,58 @@ async fn write_via_helper(
 /// the image to the device, printing the committed-byte count after each sync so
 /// the parent can show real progress. Returns a process exit code.
 pub fn helper_main(device: &str, image: &str) -> i32 {
-    use std::io::Write;
     let total = std::fs::metadata(image).map(|m| m.len()).unwrap_or(0);
-    let stdout = std::io::stdout();
-    let res = flash_copy(
-        Path::new(image),
-        device,
-        total,
-        |synced| {
-            // Line-buffered + flushed so the parent sees each step immediately.
-            let mut h = stdout.lock();
-            let _ = writeln!(h, "{synced}");
-            let _ = h.flush();
-        },
-        || false, // the parent aborts by killing us
-    );
+    let res = flash_reporting(Path::new(image), device, total, &mut std::io::stdout().lock());
     match res {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("flash-write {device}: {e}");
             1
         }
+    }
+}
+
+/// [`flash_copy`], reporting each committed-byte count as a line on `out` — and
+/// stopping once a report can no longer be written. That is how an abort
+/// reaches a writer running as root: the parent cannot kill a process `sudo`
+/// started (a SIGKILL to `sudo` is not passed on), but it can close the pipe
+/// this reports into. (A SIGTERM to `sudo` is passed on as well; see
+/// [`stop_privileged`].)
+fn flash_reporting(
+    image: &Path,
+    device: &str,
+    total: u64,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    let gone = std::cell::Cell::new(false);
+    flash_copy(
+        image,
+        device,
+        total,
+        |synced| {
+            // Flushed so the parent sees each step immediately.
+            if writeln!(out, "{synced}").and_then(|_| out.flush()).is_err() {
+                gone.set(true);
+            }
+        },
+        || gone.get(),
+    )
+}
+
+/// Stop a helper started through `sudo`: ask politely first (`sudo` passes a
+/// SIGTERM on to the command, which a SIGKILL to `sudo` would not be), and
+/// only kill `sudo` itself if that has not ended it within a few seconds.
+async fn stop_privileged(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+        let _ = nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(pid),
+            nix::sys::signal::Signal::SIGTERM,
+        );
+    }
+    if tokio::time::timeout(Duration::from_secs(5), child.wait()).await.is_err() {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
     }
 }
 
@@ -527,6 +564,7 @@ async fn read_via_helper(
     let mut buf = vec![0u8; CHUNK];
     let (mut written, mut unsynced) = (0u64, 0u64);
     let mut last: Option<Instant> = None;
+    let mut aborted = false;
     loop {
         tokio::select! {
             r = src.read(&mut buf) => {
@@ -555,11 +593,16 @@ async fn read_via_helper(
                 }
             }
             _ = cancel.cancelled() => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-                return TaskOutcome::Cancelled;
+                aborted = true;
+                break;
             }
         }
+    }
+    if aborted {
+        // With its pipe closed the reader stops at its next write.
+        drop(src);
+        stop_privileged(&mut child).await;
+        return TaskOutcome::Cancelled;
     }
     if let Err(e) = out.flush().await {
         return TaskOutcome::Failed(format!("flush error: {e}"));
@@ -693,6 +736,54 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The root writer stops by itself once the parent stops listening: a
+    /// progress report that cannot be written aborts the copy at the next
+    /// chunk, instead of the write running on to the end unseen.
+    #[test]
+    fn the_writer_stops_when_its_progress_pipe_closes() {
+        struct ClosedPipe;
+        impl std::io::Write for ClosedPipe {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let dir = tmp_dir("flashpipe");
+        let img = dir.join("img.bin");
+        let target = dir.join("target.bin");
+        let size = 4 * CHUNK;
+        std::fs::write(&img, vec![7u8; size]).unwrap();
+        std::fs::write(&target, vec![0u8; size]).unwrap();
+
+        let err = flash_reporting(&img, target.to_str().unwrap(), size as u64, &mut ClosedPipe)
+            .unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted);
+        let written = std::fs::read(&target).unwrap().iter().filter(|&&b| b == 7).count();
+        assert_eq!(written, CHUNK, "stopped after the first reported chunk");
+
+        // With someone listening, it runs to the end, reporting along the way.
+        let mut heard = Vec::new();
+        flash_reporting(&img, target.to_str().unwrap(), size as u64, &mut heard).unwrap();
+        let heard = String::from_utf8(heard).unwrap();
+        assert_eq!(heard.lines().last(), Some(size.to_string().as_str()));
+        assert!(std::fs::read(&target).unwrap().iter().all(|&b| b == 7));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Stopping a helper asks it to end (SIGTERM, which `sudo` passes on)
+    /// rather than waiting out the grace period before a kill.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_a_helper_ends_it_promptly() {
+        let mut child = tokio::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let started = Instant::now();
+        stop_privileged(&mut child).await;
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        assert!(child.try_wait().unwrap().is_some(), "it has exited");
     }
 
     #[test]
