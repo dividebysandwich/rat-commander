@@ -300,6 +300,7 @@ mod tests {
             dst: VfsPath::local(format!("/b/{rel}")),
             rel: rel.into(),
             size,
+            expect: None,
         }
     }
 
@@ -310,6 +311,8 @@ mod tests {
             rel: rel.into(),
             files: 1,
             size: 1,
+            expect: crate::ops::sync::SyncEntry { size: 1, mtime: None, is_dir: false },
+            planned: Vec::new(),
         }
     }
 

@@ -838,3 +838,6 @@ code = "de"
 "symbolic link not created" = "symbolischer Link nicht angelegt"
 "special file (pipe, device or socket) not copied" = "Spezialdatei (Pipe, Gerät oder Socket) nicht kopiert"
 "the destination is the source itself" = "das Ziel ist die Quelle selbst"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "seit der Vorschau geändert"

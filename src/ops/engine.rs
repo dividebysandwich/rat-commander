@@ -18,6 +18,9 @@ use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
 
 const CHUNK: usize = 64 * 1024;
+
+/// Why a synchronize step was not carried out (see `execute_sync`).
+const CHANGED_SINCE_PREVIEW: &str = "changed since the preview";
 const EMIT_INTERVAL: Duration = Duration::from_millis(33);
 
 /// Run an operation to completion, returning the outcome. Always emits a final
@@ -255,9 +258,26 @@ impl Engine {
                     // Best-effort: an existing directory is exactly what we want.
                     let _ = fs_of(*side).mkdir(path).await;
                 }
-                SyncStep::Copy { from, src, dst, rel, .. } => {
+                SyncStep::Copy { from, src, dst, rel, size, expect } => {
                     let (src_fs, dst_fs) = (fs_of(*from), fs_of(1 - *from));
                     self.current_name = rel.clone();
+                    // The preview may have sat open a while: a destination
+                    // that appeared or changed since then is not what the user
+                    // agreed to overwrite, so it is left alone (and listed).
+                    let now = dst_fs.stat(dst).await.ok();
+                    let as_previewed = match (expect, &now) {
+                        (None, now) => now.is_none(),
+                        // Gone since: there is nothing left to overwrite.
+                        (Some(_), None) => true,
+                        (Some(then), Some(now)) => super::sync::unchanged(then, now),
+                    };
+                    if !as_previewed {
+                        self.note_skipped(dst, CHANGED_SINCE_PREVIEW, None);
+                        self.files_done += 1;
+                        self.total_done += size;
+                        self.emit(true);
+                        continue;
+                    }
                     // The plan creates directories it knows about, but a parent
                     // can still be missing when the destination changed under us.
                     if let Some(parent) = dst.parent() {
@@ -275,8 +295,8 @@ impl Engine {
                         let _ = dst_fs.set_mtime(dst, mtime).await;
                     }
                 }
-                SyncStep::Delete { side, path, .. } => {
-                    self.delete_tree(&fs_of(*side), path.clone()).await?;
+                SyncStep::Delete { side, path, expect, planned, .. } => {
+                    self.delete_planned(&fs_of(*side), path, expect, planned).await?;
                 }
             }
         }
@@ -823,6 +843,64 @@ impl Engine {
                 temp.display()
             ))),
         }
+    }
+
+    /// Carry out a sync delete: remove `path` — and for a directory, what the
+    /// preview saw inside it — but only what is still as the preview saw it.
+    /// A file modified since is kept, as is one added since (it was never in
+    /// the plan) and the directories holding them; each is listed as skipped.
+    async fn delete_planned(
+        &mut self,
+        fs: &Arc<dyn Vfs>,
+        path: &VfsPath,
+        expect: &super::sync::SyncEntry,
+        planned: &[(String, super::sync::SyncEntry)],
+    ) -> Result<()> {
+        self.check_cancel()?;
+        let Ok(now) = fs.stat(path).await else {
+            // Already gone.
+            self.files_done += if expect.is_dir { planned.len() as u64 } else { 1 };
+            return Ok(());
+        };
+        if !super::sync::unchanged(expect, &now) {
+            self.note_skipped(path, CHANGED_SINCE_PREVIEW, None);
+            self.files_done += if expect.is_dir { planned.len() as u64 } else { 1 };
+            return Ok(());
+        }
+        if !expect.is_dir {
+            return self.remove_leaf(fs, path).await;
+        }
+        // Children before their parents: the plan lists parents first.
+        for (rel, then) in planned.iter().rev() {
+            self.check_cancel()?;
+            let p = path.join(rel);
+            match fs.stat(&p).await {
+                Err(_) if !then.is_dir => self.files_done += 1,
+                Err(_) => {}
+                Ok(now) if !super::sync::unchanged(then, &now) => {
+                    self.note_skipped(&p, CHANGED_SINCE_PREVIEW, None);
+                    if !then.is_dir {
+                        self.files_done += 1;
+                    }
+                }
+                Ok(_) if then.is_dir => self.remove_dir_if_empty(fs, &p).await?,
+                Ok(_) => self.remove_leaf(fs, &p).await?,
+            }
+        }
+        self.remove_dir_if_empty(fs, path).await
+    }
+
+    /// Remove a directory, unless something is (still) in it — then it is kept
+    /// and listed as skipped rather than failing the operation.
+    async fn remove_dir_if_empty(&mut self, fs: &Arc<dyn Vfs>, path: &VfsPath) -> Result<()> {
+        if let Err(e) = fs.remove_dir(path).await {
+            if fs.read_dir(path).await.map(|c| !c.is_empty()).unwrap_or(false) {
+                self.note_skipped(path, CHANGED_SINCE_PREVIEW, None);
+            } else {
+                self.handle_denied(&e, path, true).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Note that `path` was copied (see `copied`).
@@ -1696,6 +1774,76 @@ mod tests {
         assert!(!src2.join("c.txt").exists(), "the copied file was removed");
         assert!(src2.join("pipe").exists(), "what was not copied stays");
 
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// Changes made after the preview are not overwritten or deleted: the
+    /// preview can sit open a while, and the user agreed to what it showed.
+    #[tokio::test]
+    async fn sync_leaves_alone_what_changed_after_the_preview() {
+        use crate::ops::sync::{self, SyncMode};
+        let root = unique_dir("syncstale");
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::write(a.join("changed.txt"), b"NEW").unwrap();
+        std::fs::write(a.join("sub/new.txt"), b"from a").unwrap();
+        std::fs::write(a.join("plain.txt"), b"copy me").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        for f in ["changed.txt", "sub/new.txt", "plain.txt"] {
+            std::fs::File::options()
+                .write(true)
+                .open(a.join(f))
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        }
+        std::fs::create_dir_all(b.join("junkdir")).unwrap();
+        std::fs::write(b.join("changed.txt"), b"old").unwrap();
+        std::fs::write(b.join("extra.txt"), b"remove me").unwrap();
+        std::fs::write(b.join("junkdir/deep.txt"), b"also gone").unwrap();
+
+        let fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+        let (pa, pb) = (VfsPath::local(&a), VfsPath::local(&b));
+        let ta = sync::walk(&fs, &pa).await.unwrap();
+        let tb = sync::walk(&fs, &pb).await.unwrap();
+        let steps = sync::plan(&ta, &tb, [&pa, &pb], SyncMode::OneWay { delete_extraneous: true });
+
+        // Meanwhile, on the destination: a file to be overwritten is edited, a
+        // file to be created appears, a file to be deleted is edited, and a new
+        // file lands in a directory that is to be deleted.
+        std::fs::write(b.join("changed.txt"), b"edited after the preview").unwrap();
+        std::fs::create_dir_all(b.join("sub")).unwrap();
+        std::fs::write(b.join("sub/new.txt"), b"made after the preview").unwrap();
+        std::fs::write(b.join("extra.txt"), b"edited, keep me").unwrap();
+        std::fs::write(b.join("junkdir/late.txt"), b"arrived after the preview").unwrap();
+
+        let (tx, _rx) = async_bridge::channel();
+        let req = OpRequest {
+            kind: OpKind::Sync,
+            src_fs: fs.clone(),
+            sources: Vec::new(),
+            dst_fs: Some(fs.clone()),
+            dst_dir: None,
+            dst_name: None,
+            overwrite_all: true,
+            steps,
+        };
+        let (_reply_tx, reply_rx) = mpsc::channel(1);
+        let outcome = run(12, req, tx, CancelToken::new(), reply_rx).await;
+        let TaskOutcome::Skipped(items) = &outcome else { panic!("{outcome:?}") };
+        assert!(items.iter().all(|i| i.contains("changed since the preview")), "{items:?}");
+        assert_eq!(items.len(), 4, "{items:?}");
+
+        assert_eq!(std::fs::read(b.join("changed.txt")).unwrap(), b"edited after the preview");
+        assert_eq!(std::fs::read(b.join("sub/new.txt")).unwrap(), b"made after the preview");
+        assert_eq!(std::fs::read(b.join("extra.txt")).unwrap(), b"edited, keep me");
+        assert_eq!(
+            std::fs::read(b.join("junkdir/late.txt")).unwrap(),
+            b"arrived after the preview"
+        );
+        // What did not change was still carried out.
+        assert!(!b.join("junkdir/deep.txt").exists(), "the planned delete inside went ahead");
+        assert_eq!(std::fs::read(b.join("plain.txt")).unwrap(), b"copy me");
         std::fs::remove_dir_all(&root).ok();
     }
 

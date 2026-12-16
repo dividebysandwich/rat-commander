@@ -837,3 +837,6 @@ rtl = true
 "symbolic link not created" = "پیوند نمادین ساخته نشد"
 "special file (pipe, device or socket) not copied" = "فایل ویژه (لوله، دستگاه یا سوکت) کپی نشد"
 "the destination is the source itself" = "مقصد همان مبدأ است"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "پس از پیش‌نمایش تغییر کرده است"

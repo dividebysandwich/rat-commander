@@ -833,3 +833,6 @@ code = "zh-Hant"
 "symbolic link not created" = "未建立符號連結"
 "special file (pipe, device or socket) not copied" = "未複製特殊檔案（管道、裝置或通訊端）"
 "the destination is the source itself" = "目的地就是來源本身"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "預覽後已變更"

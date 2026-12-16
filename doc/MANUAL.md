@@ -964,6 +964,12 @@ in full:
   **Execute** and **Cancel**; `Esc` cancels. If the trees already match, it says
   so and offers only Cancel.
 
+**Only what you approved.** Each step is checked again just before it runs. A
+destination file that changed (or appeared) after the preview is not
+overwritten, a file to delete that changed since is kept, and a folder to delete
+loses only what the preview listed in it — a file added since keeps the folder.
+Whatever was left alone this way is listed in **Skipped items** at the end.
+
 **Execution.** Execute hands the plan to the ordinary file-transfer engine, so a
 sync behaves like any copy: a progress window with a speed chart, **Abort**, and
 **To background** — which is what makes the "mirror to my server while I carry on

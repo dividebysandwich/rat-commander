@@ -833,3 +833,6 @@ code = "fr"
 "symbolic link not created" = "lien symbolique non créé"
 "special file (pipe, device or socket) not copied" = "fichier spécial (tube, périphérique ou socket) non copié"
 "the destination is the source itself" = "la destination est la source elle-même"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "modifié depuis l'aperçu"

@@ -833,3 +833,6 @@ code = "uk"
 "symbolic link not created" = "символьне посилання не створено"
 "special file (pipe, device or socket) not copied" = "спеціальний файл (канал, пристрій або сокет) не скопійовано"
 "the destination is the source itself" = "призначення — це саме джерело"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "змінено після попереднього перегляду"

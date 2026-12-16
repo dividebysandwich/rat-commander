@@ -833,3 +833,6 @@ code = "zh-Hans"
 "symbolic link not created" = "未创建符号链接"
 "special file (pipe, device or socket) not copied" = "未复制特殊文件（管道、设备或套接字）"
 "the destination is the source itself" = "目标就是源本身"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "预览后已更改"

@@ -833,3 +833,6 @@ code = "ja"
 "symbolic link not created" = "シンボリックリンクを作成できませんでした"
 "special file (pipe, device or socket) not copied" = "特殊ファイル（パイプ、デバイス、ソケット）はコピーされませんでした"
 "the destination is the source itself" = "コピー先がコピー元そのものです"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "プレビュー後に変更されました"

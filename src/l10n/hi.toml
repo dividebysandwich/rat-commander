@@ -833,3 +833,6 @@ code = "hi"
 "symbolic link not created" = "सिम्बॉलिक लिंक नहीं बना"
 "special file (pipe, device or socket) not copied" = "विशेष फ़ाइल (पाइप, डिवाइस या सॉकेट) कॉपी नहीं हुई"
 "the destination is the source itself" = "गंतव्य स्वयं स्रोत ही है"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "पूर्वावलोकन के बाद बदला गया"

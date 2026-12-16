@@ -833,3 +833,6 @@ code = "hu"
 "symbolic link not created" = "a szimbolikus link nem jött létre"
 "special file (pipe, device or socket) not copied" = "speciális fájl (cső, eszköz vagy socket) nem lett másolva"
 "the destination is the source itself" = "a cél maga a forrás"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "az előnézet óta megváltozott"

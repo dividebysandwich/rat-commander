@@ -78,11 +78,33 @@ pub enum SyncStep {
     /// Create `path` on `side` — mirrors directories that would otherwise be
     /// lost because they hold no files.
     MkDir { side: usize, path: VfsPath, rel: String },
-    /// Copy `src` (on side `from`) to `dst` (on the other side).
-    Copy { from: usize, src: VfsPath, dst: VfsPath, rel: String, size: u64 },
-    /// Recursively delete `path` on `side`. `files` is how many files that
+    /// Copy `src` (on side `from`) to `dst` (on the other side). `expect` is
+    /// what the preview saw at `dst` (`None`: nothing, or something the plan
+    /// removes first): a destination that has changed since is left alone.
+    Copy {
+        from: usize,
+        src: VfsPath,
+        dst: VfsPath,
+        rel: String,
+        size: u64,
+        expect: Option<SyncEntry>,
+    },
+    /// Delete `path` on `side`, recursively. `files` is how many files that
     /// removes (the whole subtree for a directory), so progress totals add up.
-    Delete { side: usize, path: VfsPath, rel: String, files: u64, size: u64 },
+    /// `expect` is the entry as the preview saw it, and `planned` — for a
+    /// directory — everything the preview saw inside it (paths relative to
+    /// `path`, parents first). Only that is deleted, and only while unchanged:
+    /// a file added or modified after the preview survives, and so does the
+    /// directory holding it.
+    Delete {
+        side: usize,
+        path: VfsPath,
+        rel: String,
+        files: u64,
+        size: u64,
+        expect: SyncEntry,
+        planned: Vec<(String, SyncEntry)>,
+    },
 }
 
 impl SyncStep {
@@ -160,6 +182,13 @@ fn differs(a: &SyncEntry, b: &SyncEntry) -> bool {
     a.size != b.size || cmp_mtime(a.mtime, b.mtime) != Ordering::Equal
 }
 
+/// Whether `now` (a fresh stat) is still what the preview saw as `then`: the
+/// same kind, and for a file the same size and time.
+pub fn unchanged(then: &SyncEntry, now: &crate::vfs::VfsEntry) -> bool {
+    let now = SyncEntry { size: now.size, mtime: now.mtime, is_dir: now.kind == VfsKind::Dir };
+    then.is_dir == now.is_dir && (then.is_dir || !differs(then, &now))
+}
+
 /// Whether `rel` lies inside any of `dirs` (which are being removed wholesale).
 fn under_any(rel: &str, dirs: &[String]) -> bool {
     dirs.iter().any(|d| {
@@ -217,18 +246,37 @@ pub fn plan(a: &Tree, b: &Tree, roots: [&VfsPath; 2], mode: SyncMode) -> Vec<Syn
         path: roots[side].join(rel),
         rel: rel.to_string(),
     };
-    let copy_step = |from: usize, rel: &str, size: u64| SyncStep::Copy {
-        from,
-        src: roots[from].join(rel),
-        dst: roots[1 - from].join(rel),
-        rel: rel.to_string(),
-        size,
-    };
+    let copy_step =
+        |from: usize, rel: &str, size: u64, expect: Option<&SyncEntry>| SyncStep::Copy {
+            from,
+            src: roots[from].join(rel),
+            dst: roots[1 - from].join(rel),
+            rel: rel.to_string(),
+            size,
+            expect: expect.cloned(),
+        };
     let del_step = |rel: &str, e: &SyncEntry, tree: &Tree| {
         // A directory is removed recursively, so it accounts for its whole
         // subtree in the progress totals.
         let (files, size) = if e.is_dir { subtree_totals(tree, rel) } else { (1, e.size) };
-        SyncStep::Delete { side: 1, path: roots[1].join(rel), rel: rel.to_string(), files, size }
+        let planned = if e.is_dir {
+            let under = [rel.to_string()];
+            tree.iter()
+                .filter(|(k, _)| under_any(k, &under))
+                .map(|(k, v)| (k[rel.len() + 1..].to_string(), v.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        SyncStep::Delete {
+            side: 1,
+            path: roots[1].join(rel),
+            rel: rel.to_string(),
+            files,
+            size,
+            expect: e.clone(),
+            planned,
+        }
     };
 
     // Every path either side knows about, parents first.
@@ -246,7 +294,7 @@ pub fn plan(a: &Tree, b: &Tree, roots: [&VfsPath; 2], mode: SyncMode) -> Vec<Syn
                 if ea.is_dir {
                     mkdirs.push(mkdir_step(1, rel));
                 } else {
-                    copies.push(copy_step(0, rel, ea.size));
+                    copies.push(copy_step(0, rel, ea.size, None));
                 }
             }
             // Destination-only: two-way brings it back, a mirror removes it, and
@@ -256,7 +304,7 @@ pub fn plan(a: &Tree, b: &Tree, roots: [&VfsPath; 2], mode: SyncMode) -> Vec<Syn
                     if eb.is_dir {
                         mkdirs.push(mkdir_step(0, rel));
                     } else {
-                        copies.push(copy_step(1, rel, eb.size));
+                        copies.push(copy_step(1, rel, eb.size, None));
                     }
                 } else if mode.deletes() {
                     extra_deletes.push(del_step(rel, eb, b));
@@ -279,8 +327,8 @@ pub fn plan(a: &Tree, b: &Tree, roots: [&VfsPath; 2], mode: SyncMode) -> Vec<Syn
                     } else {
                         0
                     };
-                    let size = if from == 0 { ea.size } else { eb.size };
-                    copies.push(copy_step(from, rel, size));
+                    let (size, over) = if from == 0 { (ea.size, eb) } else { (eb.size, ea) };
+                    copies.push(copy_step(from, rel, size, Some(over)));
                 }
                 (false, false) => {} // identical
                 // Kind clash: only a mode that may delete can resolve it.
@@ -295,7 +343,7 @@ pub fn plan(a: &Tree, b: &Tree, roots: [&VfsPath; 2], mode: SyncMode) -> Vec<Syn
                             // The destination's directory is gone, so skip its
                             // contents and write the source's file in its place.
                             pruned.push(rel.clone());
-                            copies.push(copy_step(0, rel, ea.size));
+                            copies.push(copy_step(0, rel, ea.size, None));
                         }
                     } else {
                         // Left as-is: neither side's children can be reconciled

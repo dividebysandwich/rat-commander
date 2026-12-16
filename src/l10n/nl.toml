@@ -833,3 +833,6 @@ code = "nl"
 "symbolic link not created" = "symbolische koppeling niet aangemaakt"
 "special file (pipe, device or socket) not copied" = "speciaal bestand (pipe, apparaat of socket) niet gekopieerd"
 "the destination is the source itself" = "de bestemming is de bron zelf"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "gewijzigd sinds het voorbeeld"

@@ -833,3 +833,6 @@ code = "ru"
 "symbolic link not created" = "символьная ссылка не создана"
 "special file (pipe, device or socket) not copied" = "специальный файл (канал, устройство или сокет) не скопирован"
 "the destination is the source itself" = "назначение совпадает с источником"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "изменено после предварительного просмотра"

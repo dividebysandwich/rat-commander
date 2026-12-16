@@ -842,3 +842,6 @@ code = "en"
 "symbolic link not created" = "symbolic link not created"
 "special file (pipe, device or socket) not copied" = "special file (pipe, device or socket) not copied"
 "the destination is the source itself" = "the destination is the source itself"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "changed since the preview"

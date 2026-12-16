@@ -833,3 +833,6 @@ code = "sk"
 "symbolic link not created" = "symbolický odkaz nebol vytvorený"
 "special file (pipe, device or socket) not copied" = "špeciálny súbor (rúra, zariadenie alebo soket) nebol skopírovaný"
 "the destination is the source itself" = "cieľ je samotný zdroj"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "zmenené od náhľadu"

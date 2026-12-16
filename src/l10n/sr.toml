@@ -833,3 +833,6 @@ code = "sr"
 "symbolic link not created" = "симболичка веза није направљена"
 "special file (pipe, device or socket) not copied" = "посебна датотека (цев, уређај или сокет) није копирана"
 "the destination is the source itself" = "одредиште је сам извор"
+
+# -- Synchronize: steps skipped at run time --
+"changed since the preview" = "промењено од прегледа"
