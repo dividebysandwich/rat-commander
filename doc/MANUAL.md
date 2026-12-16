@@ -2142,7 +2142,11 @@ was tried, so you can tell "wrong key" from "wrong password".
 
 SSH host keys are checked against `~/.ssh/known_hosts`: a matching key connects,
 an **unknown** host is trusted and **recorded** on first use, and a **changed**
-key is rejected as a possible machine-in-the-middle.
+key is rejected as a possible machine-in-the-middle — including a key of a
+different type than the ones on record (the host-key types already recorded for
+a server are asked for first, as OpenSSH does, so an honest server presents one
+of those). If `known_hosts` exists but cannot be read, or this host's entry in it
+cannot be parsed, the connection is refused rather than trusted blindly.
 
 **`~/.ssh/config`.** The hosts your SSH config names are offered in the SFTP and
 SCP connect forms' Host dropdown, after the recent servers — each shown as
