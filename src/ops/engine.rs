@@ -299,6 +299,17 @@ impl Engine {
                         let escalatable = Self::escalatable(&[&dst]);
                         if self.resolve_denied(&dst, escalatable).await? {
                             crate::priv_ops::mkdir(dst.as_path()).await?;
+                        } else {
+                            // Skipped: with no directory to copy into, none of
+                            // its contents can be copied either. Count them as
+                            // handled and report the subtree as not copied, so a
+                            // move keeps every file of it.
+                            let (mut files, mut bytes) = (0u64, 0u64);
+                            let _ = count_tree(src_fs, &src, &mut files, &mut bytes).await;
+                            self.files_done += files;
+                            self.total_done += bytes;
+                            self.emit(true);
+                            return Ok(false);
                         }
                     }
                     // The directory is fully copied only if every child was.
@@ -338,7 +349,10 @@ impl Engine {
                             self.emit(true);
                             Ok(false)
                         }
-                        CopyAction::Overwrite => {
+                        // Whether the file was written: a permission refusal
+                        // answered with Skip writes nothing, and a move must
+                        // then keep its source.
+                        CopyAction::Overwrite | CopyAction::Append => {
                             self.copy_file(
                                 src_fs,
                                 &src,
@@ -347,24 +361,9 @@ impl Engine {
                                 entry.size,
                                 entry.mode,
                                 entry.mtime,
-                                false,
+                                action == CopyAction::Append,
                             )
-                            .await?;
-                            Ok(true)
-                        }
-                        CopyAction::Append => {
-                            self.copy_file(
-                                src_fs,
-                                &src,
-                                dst_fs,
-                                &dst,
-                                entry.size,
-                                entry.mode,
-                                entry.mtime,
-                                true,
-                            )
-                            .await?;
-                            Ok(true)
+                            .await
                         }
                     }
                 }
@@ -494,7 +493,9 @@ impl Engine {
     }
 
     /// Copy one file, and if the filesystem refuses on permissions, ask the user
-    /// whether to retry it as root, skip it, or abort.
+    /// whether to retry it as root, skip it, or abort. Returns whether the file
+    /// was written (`false` when skipped), which decides whether a move may
+    /// delete its source.
     ///
     /// Skipping still counts the file towards the totals, so the progress bar
     /// stays honest and the operation runs to the end instead of dying on the
@@ -510,17 +511,18 @@ impl Engine {
         mode: Option<u32>,
         mtime: Option<std::time::SystemTime>,
         append: bool,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let attempt =
             self.copy_file_inner(src_fs, src, dst_fs, dst, size, mode, mtime, append).await;
         let Err(e) = attempt else {
-            return attempt;
+            return Ok(true);
         };
         if !e.is_permission_denied() {
             return Err(e);
         }
         let escalatable = Self::escalatable(&[src, dst]);
-        if self.resolve_denied(dst, escalatable).await? {
+        let written = self.resolve_denied(dst, escalatable).await?;
+        if written {
             crate::priv_ops::copy_file(src.as_path(), dst.as_path()).await?;
         }
         // Escalated or skipped, this file is dealt with either way.
@@ -528,7 +530,7 @@ impl Engine {
         self.total_done += size.saturating_sub(self.file_done);
         self.file_done = 0;
         self.emit(true);
-        Ok(())
+        Ok(written)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1243,6 +1245,61 @@ mod tests {
         assert!(!dst_dir.join("src/b.txt").exists(), "the skipped file was not created");
 
         let _ = std::fs::set_permissions(src.join("b.txt"), std::fs::Permissions::from_mode(0o644));
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A move whose copy is refused on permissions and answered with Skip must
+    /// keep its source: nothing was written anywhere, so deleting it would lose
+    /// the file outright. Covers a lone file and a directory whose destination
+    /// cannot even be created.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_move_skipped_on_a_denial_keeps_its_source() {
+        use std::os::unix::fs::PermissionsExt;
+        if nix::unistd::Uid::effective().is_root() {
+            return;
+        }
+        let root = unique_dir("denied_move");
+        std::fs::create_dir_all(root.join("tree/sub")).unwrap();
+        std::fs::write(root.join("lone.txt"), b"precious").unwrap();
+        std::fs::write(root.join("tree/sub/deep.txt"), b"deep").unwrap();
+        // A destination nobody may write into.
+        let dst_dir = root.join("locked");
+        std::fs::create_dir_all(&dst_dir).unwrap();
+        std::fs::set_permissions(&dst_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        for name in ["lone.txt", "tree"] {
+            let fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+            let (tx, mut rx) = async_bridge::channel();
+            let (reply_tx, reply_rx) = mpsc::channel(4);
+            let req = OpRequest {
+                kind: OpKind::Move,
+                src_fs: fs.clone(),
+                sources: vec![VfsPath::local(root.join(name))],
+                dst_fs: Some(fs.clone()),
+                dst_dir: Some(VfsPath::local(&dst_dir)),
+                dst_name: None,
+                overwrite_all: false,
+                steps: Vec::new(),
+            };
+            let answerer = tokio::spawn(async move {
+                let mut asked = 0;
+                while let Some(ev) = rx.recv().await {
+                    if let crate::app::event::AppEvent::PermissionDenied(_) = ev {
+                        asked += 1;
+                        let _ = reply_tx.send(TaskReply::Privilege(PrivDecision::Skip)).await;
+                    }
+                }
+                asked
+            });
+            let outcome = run(1, req, tx, CancelToken::new(), reply_rx).await;
+            assert!(matches!(outcome, TaskOutcome::Done), "{name}: {outcome:?}");
+            assert_eq!(answerer.await.unwrap(), 1, "{name}: asked once");
+        }
+        assert_eq!(std::fs::read(root.join("lone.txt")).unwrap(), b"precious");
+        assert_eq!(std::fs::read(root.join("tree/sub/deep.txt")).unwrap(), b"deep");
+
+        let _ = std::fs::set_permissions(&dst_dir, std::fs::Permissions::from_mode(0o755));
         std::fs::remove_dir_all(&root).ok();
     }
 
