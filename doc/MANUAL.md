@@ -687,6 +687,11 @@ that turns out to be the **source itself** — reached through a symlink or a ha
 link, which would otherwise empty the very file being read. A move leaves the
 source of anything skipped where it is.
 
+**A move removes only what it moved.** Within one filesystem a move is a rename.
+Otherwise it copies and then deletes, and the delete takes exactly the files that
+were copied: anything skipped, and anything that appeared in the source while the
+move ran, stays where it is, as does a folder still holding something.
+
 ### Background file transfers
 
 A **To Background** button is available on most progress dialogs and sends the

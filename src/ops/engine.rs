@@ -56,6 +56,9 @@ pub async fn run(
         current_name: String::new(),
         last_emit: Instant::now(),
         skipped: Vec::new(),
+        // Only a move (and a trash across filesystems) deletes what it copied.
+        log_copied: matches!(req.kind, OpKind::Move | OpKind::Trash),
+        copied: Vec::new(),
     };
 
     match engine.execute(&req).await {
@@ -90,6 +93,14 @@ struct Engine {
     last_emit: Instant,
     /// What was left out and why (see [`TaskOutcome::Skipped`]).
     skipped: Vec<String>,
+    /// Whether `copy_tree` records what it copied (in `copied`).
+    log_copied: bool,
+    /// The sources `copy_tree` actually copied, each with whether it is a
+    /// directory, in an order they can be removed in (a directory after
+    /// everything in it). A move deletes exactly these afterwards — not
+    /// whatever the source holds by then, which would take files that were
+    /// skipped, or that appeared while the copy ran, with it.
+    copied: Vec<(VfsPath, bool)>,
 }
 
 impl Engine {
@@ -188,12 +199,14 @@ impl Engine {
                         }
                     }
 
-                    let copied = self.copy_tree(&req.src_fs, src.clone(), &dst_fs, dst).await?;
-                    // Only remove the source once it has actually been copied — a
-                    // file skipped at an overwrite conflict must stay put (a
-                    // partly-skipped directory keeps its whole source subtree).
-                    if is_move && copied {
-                        self.delete_tree(&req.src_fs, src.clone()).await?;
+                    let mark = self.copied.len();
+                    self.copy_tree(&req.src_fs, src.clone(), &dst_fs, dst).await?;
+                    // Remove exactly what was copied: a file skipped (at an
+                    // overwrite conflict, a refusal, …) stays put, as does one
+                    // that appeared in the source while the copy ran, and a
+                    // directory goes only once nothing is left in it.
+                    if is_move {
+                        self.delete_copied(&req.src_fs, mark).await?;
                     }
                 }
             }
@@ -345,6 +358,9 @@ impl Engine {
                         let cd = dst.join(&child.name);
                         all_copied &= self.copy_tree(src_fs, cs, dst_fs, cd).await?;
                     }
+                    // Listed after its contents; a move removes it only if it
+                    // ends up empty.
+                    self.record_copied(&src, true);
                     Ok(all_copied)
                 }
                 VfsKind::Symlink => {
@@ -354,8 +370,13 @@ impl Engine {
                         Some(target) => dst_fs.symlink(target, &dst).await,
                         None => Err(Error::other("the link's target cannot be read")),
                     };
-                    if let Err(e) = &result {
-                        self.note_skipped(&src, "symbolic link not created", Some(e.to_string()));
+                    match &result {
+                        Ok(()) => self.record_copied(&src, false),
+                        Err(e) => self.note_skipped(
+                            &src,
+                            "symbolic link not created",
+                            Some(e.to_string()),
+                        ),
                     }
                     self.files_done += 1;
                     self.emit(true);
@@ -402,17 +423,22 @@ impl Engine {
                         // answered with Skip writes nothing, and a move must
                         // then keep its source.
                         CopyAction::Overwrite | CopyAction::Append => {
-                            self.copy_file(
-                                src_fs,
-                                &src,
-                                dst_fs,
-                                &dst,
-                                entry.size,
-                                entry.mode,
-                                entry.mtime,
-                                action == CopyAction::Append,
-                            )
-                            .await
+                            let written = self
+                                .copy_file(
+                                    src_fs,
+                                    &src,
+                                    dst_fs,
+                                    &dst,
+                                    entry.size,
+                                    entry.mode,
+                                    entry.mtime,
+                                    action == CopyAction::Append,
+                                )
+                                .await?;
+                            if written {
+                                self.record_copied(&src, false);
+                            }
+                            Ok(written)
                         }
                     }
                 }
@@ -703,6 +729,40 @@ impl Engine {
         })
     }
 
+    /// Note that `path` was copied (see `copied`).
+    fn record_copied(&mut self, path: &VfsPath, is_dir: bool) {
+        if self.log_copied {
+            self.copied.push((path.clone(), is_dir));
+        }
+    }
+
+    /// Remove the sources copied since `copied[from]` — the second half of a
+    /// move. A directory is removed only if it is empty by then: one still
+    /// holding something (a file that was skipped, or that arrived during the
+    /// copy) is left in place, and that is not an error.
+    async fn delete_copied(&mut self, fs: &Arc<dyn Vfs>, from: usize) -> Result<()> {
+        let items: Vec<(VfsPath, bool)> = self.copied.drain(from..).collect();
+        for (path, is_dir) in items {
+            self.check_cancel()?;
+            if is_dir {
+                if let Err(e) = fs.remove_dir(&path).await {
+                    let still_full =
+                        fs.read_dir(&path).await.map(|c| !c.is_empty()).unwrap_or(false);
+                    if !still_full {
+                        self.handle_denied(&e, &path, true).await?;
+                    }
+                }
+            } else {
+                self.current_name = path.file_name();
+                if let Err(e) = fs.remove_file(&path).await {
+                    self.handle_denied(&e, &path, false).await?;
+                }
+                self.emit(false);
+            }
+        }
+        Ok(())
+    }
+
     /// Remove one non-directory entry (a file, a link, a special file).
     async fn remove_leaf(&mut self, fs: &Arc<dyn Vfs>, path: &VfsPath) -> Result<()> {
         self.check_cancel()?;
@@ -748,18 +808,15 @@ impl Engine {
             }
         }
 
-        let copied = self.copy_tree(fs, path.clone(), fs, dest).await;
-        match copied {
-            Ok(true) => {
-                // Only unlink the original once it is safely in the trash.
-                self.delete_tree(fs, path).await?;
-                Ok(())
-            }
-            Ok(false) => {
-                // Nothing was written (everything skipped): leave the source be.
+        let mark = self.copied.len();
+        match self.copy_tree(fs, path.clone(), fs, dest).await {
+            // Nothing was written (everything skipped): leave the source be.
+            Ok(_) if self.copied.len() == mark => {
                 crate::trash::rollback(&plan);
                 Ok(())
             }
+            // Only unlink what is safely in the trash.
+            Ok(_) => self.delete_copied(fs, mark).await,
             Err(e) => {
                 crate::trash::rollback(&plan);
                 Err(e)
@@ -1440,6 +1497,109 @@ mod tests {
             .unwrap();
         assert!(matches!(outcome, TaskOutcome::Cancelled), "{outcome:?}");
         assert_eq!(std::fs::read(dst_dir.join("a.txt")).unwrap(), b"old");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A move that has to copy (across backends) removes exactly what it
+    /// copied: a file that appears in the source folder while the copy runs,
+    /// and one that could not be copied (a pipe here), both stay — and so does
+    /// the folder holding them.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_move_deletes_only_what_it_copied() {
+        /// Local files; reading `a.txt` makes `late.txt` appear beside it, as if
+        /// someone saved it there mid-copy.
+        struct Busy(LocalFs);
+        #[async_trait::async_trait]
+        impl Vfs for Busy {
+            fn scheme(&self) -> &str {
+                self.0.scheme()
+            }
+            fn capabilities(&self) -> crate::vfs::Capabilities {
+                self.0.capabilities()
+            }
+            async fn read_dir(&self, p: &VfsPath) -> Result<Vec<crate::vfs::VfsEntry>> {
+                self.0.read_dir(p).await
+            }
+            async fn stat(&self, p: &VfsPath) -> Result<crate::vfs::VfsEntry> {
+                self.0.stat(p).await
+            }
+            async fn open_read(&self, p: &VfsPath) -> Result<crate::vfs::BoxRead> {
+                if p.file_name() == "a.txt" {
+                    let late = p.as_path().with_file_name("late.txt");
+                    std::fs::write(late, b"new arrival").unwrap();
+                }
+                self.0.open_read(p).await
+            }
+            async fn open_write(
+                &self,
+                p: &VfsPath,
+                m: crate::vfs::WriteMeta,
+            ) -> Result<crate::vfs::BoxWrite> {
+                self.0.open_write(p, m).await
+            }
+            async fn mkdir(&self, p: &VfsPath) -> Result<()> {
+                self.0.mkdir(p).await
+            }
+            async fn remove_file(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_file(p).await
+            }
+            async fn remove_dir(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_dir(p).await
+            }
+            async fn rename(&self, a: &VfsPath, b: &VfsPath) -> Result<()> {
+                self.0.rename(a, b).await
+            }
+        }
+
+        let root = unique_dir("movecopied");
+        let src = root.join("src");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("a.txt"), b"a").unwrap();
+        std::fs::write(src.join("sub/b.txt"), b"b").unwrap();
+        let dst_dir = root.join("dst");
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        let move_it = |src: std::path::PathBuf, dst_dir: std::path::PathBuf| async move {
+            let src_fs: Arc<dyn Vfs> = Arc::new(Busy(LocalFs::new()));
+            let dst_fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+            let (tx, _rx) = async_bridge::channel();
+            let (_reply_tx, reply_rx) = mpsc::channel(1);
+            let req = OpRequest {
+                kind: OpKind::Move,
+                src_fs,
+                sources: vec![VfsPath::local(&src)],
+                dst_fs: Some(dst_fs),
+                dst_dir: Some(VfsPath::local(&dst_dir)),
+                dst_name: None,
+                overwrite_all: false,
+                steps: Vec::new(),
+            };
+            run(8, req, tx, CancelToken::new(), reply_rx).await
+        };
+
+        let outcome = move_it(src.clone(), dst_dir.clone()).await;
+        assert!(matches!(outcome, TaskOutcome::Done), "{outcome:?}");
+        // What was copied moved...
+        assert_eq!(std::fs::read(dst_dir.join("src/a.txt")).unwrap(), b"a");
+        assert_eq!(std::fs::read(dst_dir.join("src/sub/b.txt")).unwrap(), b"b");
+        assert!(!src.join("a.txt").exists() && !src.join("sub").exists());
+        // ...and the late arrival was not deleted with it.
+        assert_eq!(std::fs::read(src.join("late.txt")).unwrap(), b"new arrival");
+
+        // A partly copied folder: the copied file goes, the pipe and its
+        // folder stay.
+        let src2 = root.join("src2");
+        std::fs::create_dir_all(&src2).unwrap();
+        std::fs::write(src2.join("c.txt"), b"c").unwrap();
+        nix::unistd::mkfifo(&src2.join("pipe"), nix::sys::stat::Mode::from_bits_truncate(0o644))
+            .unwrap();
+        let outcome = move_it(src2.clone(), dst_dir.clone()).await;
+        assert!(matches!(outcome, TaskOutcome::Skipped(_)), "{outcome:?}");
+        assert_eq!(std::fs::read(dst_dir.join("src2/c.txt")).unwrap(), b"c");
+        assert!(!src2.join("c.txt").exists(), "the copied file was removed");
+        assert!(src2.join("pipe").exists(), "what was not copied stays");
+
         std::fs::remove_dir_all(&root).ok();
     }
 
