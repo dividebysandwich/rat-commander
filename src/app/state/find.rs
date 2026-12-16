@@ -43,6 +43,10 @@ impl AppState {
         }
         if let Some(ed) = self.editor.as_mut() {
             if ed.is_hex() {
+                if p.in_selection {
+                    ed.set_status("\"In selection\" is not available in hex mode");
+                    return;
+                }
                 ed.apply_hex_search_replace(
                     p.replace,
                     &p.search,
@@ -52,11 +56,22 @@ impl AppState {
                 );
                 return;
             }
+            // Hexadecimal terms name bytes; in text mode they are searched
+            // for as the text those bytes are in this file's encoding.
+            let (search, replacement, regex) = if p.hex {
+                match ed.hex_terms_as_text(&p.search, &p.replacement, p.replace) {
+                    Some((s, r)) => (s, r, false),
+                    None => return,
+                }
+            } else {
+                (p.search.clone(), p.replacement.clone(), p.regex)
+            };
+            ed.set_search_in_selection(p.in_selection);
             ed.apply_search_replace(
                 p.replace,
-                &p.search,
-                &p.replacement,
-                p.regex,
+                &search,
+                &replacement,
+                regex,
                 p.case_sensitive,
                 p.whole_words,
                 p.backwards,

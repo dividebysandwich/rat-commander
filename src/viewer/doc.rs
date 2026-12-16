@@ -247,6 +247,7 @@ mod tests {
             whole_words: false,
             backwards: false,
             hex: false,
+            in_selection: false,
             find_all: false,
         };
         v.apply_search(&p);

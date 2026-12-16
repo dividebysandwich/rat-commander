@@ -97,6 +97,8 @@ struct LastSearch {
     case_sensitive: bool,
     whole_words: bool,
     backwards: bool,
+    /// Match only inside the marked block ("In selection").
+    in_selection: bool,
 }
 
 pub struct EditorState {
@@ -124,6 +126,9 @@ pub struct EditorState {
     /// lets every editor test run headlessly.
     pending_clip: Option<String>,
     last_search: LastSearch,
+    /// "In selection" for the next [`Self::apply_search_replace`] (see
+    /// [`Self::set_search_in_selection`]).
+    search_in_selection: bool,
     /// Lines holding a match, from the search dialog's "Find all". Highlighted
     /// until the next Find all replaces the set — or until the editor closes,
     /// which drops it with the rest of this state. A plain "find next" leaves it
@@ -311,6 +316,7 @@ impl EditorState {
             clipboard: String::new(),
             pending_clip: None,
             last_search: LastSearch::default(),
+            search_in_selection: false,
             found_lines: std::collections::HashSet::new(),
             status: String::new(),
             view_rows: 1,
@@ -2187,10 +2193,15 @@ impl EditorState {
             case_sensitive,
             whole_words,
             backwards,
+            in_selection: self.search_in_selection,
         };
         if replace {
-            let n = self.replace_all(search, replacement, regex, case_sensitive, whole_words);
-            self.status = format!("Replaced {n} occurrence(s)");
+            // (`None`: nothing could be searched; the status says why.)
+            if let Some(n) =
+                self.replace_all(search, replacement, regex, case_sensitive, whole_words)
+            {
+                self.status = format!("Replaced {n} occurrence(s)");
+            }
         } else if find_all {
             let n = self.find_all();
             self.status = if n == 0 {
@@ -2206,6 +2217,51 @@ impl EditorState {
         } else {
             self.search_next();
         }
+    }
+
+    /// Limit the next search / replace (and its repeats) to the marked block.
+    pub fn set_search_in_selection(&mut self, on: bool) {
+        self.search_in_selection = on;
+    }
+
+    /// The byte range of `text` a search may match in: all of it, or with "In
+    /// selection" the marked block — `None` (and a status) when none is marked.
+    fn search_bounds(&mut self, text: &str, in_selection: bool) -> Option<(usize, usize)> {
+        if !in_selection {
+            return Some((0, text.len()));
+        }
+        let Some((s, e)) = self.block_range() else {
+            self.status = "No block is marked".to_string();
+            return None;
+        };
+        Some((char_to_byte(text, s), char_to_byte(text, e)))
+    }
+
+    /// Hexadecimal search terms (`"c3 a9"`) as the text they stand for in this
+    /// buffer's encoding, for a text-mode search. `None`, with the reason on
+    /// the status line, when they are not hex or not text in that encoding.
+    pub fn hex_terms_as_text(
+        &mut self,
+        search: &str,
+        replacement: &str,
+        replace: bool,
+    ) -> Option<(String, String)> {
+        let enc = self.encoding;
+        let as_text = |s: &str| -> Result<String, &'static str> {
+            let bytes = parse_hex_bytes(s).ok_or("Invalid hex bytes")?;
+            match enc {
+                encoding::TextEncoding::Utf8 => String::from_utf8(bytes)
+                    .map_err(|_| "Those bytes are not text in this file's encoding (UTF-8)"),
+                other => Ok(encoding::decode_as(&bytes, other)),
+            }
+        };
+        let search = as_text(search).map_err(|e| self.status = e.to_string()).ok()?;
+        let replacement = if replace && !replacement.trim().is_empty() {
+            as_text(replacement).map_err(|e| self.status = e.to_string()).ok()?
+        } else {
+            String::new()
+        };
+        Some((search, replacement))
     }
 
     /// Whether `line` holds a "Find all" match (the renderer tints it).
@@ -2227,10 +2283,13 @@ impl EditorState {
             return 0;
         };
         let text = self.buf.text();
+        let Some((lo, hi)) = self.search_bounds(&text, ls.in_selection) else {
+            return 0;
+        };
         // Walk the matches in order, carrying a running line count, so the whole
         // pass stays linear rather than re-counting from the top for each hit.
         let (mut line, mut scanned) = (0usize, 0usize);
-        for m in re.find_iter(&text) {
+        for m in re.find_iter(&text).filter(|m| m.start() >= lo && m.end() <= hi) {
             line += text[scanned..m.start()].bytes().filter(|&b| b == b'\n').count();
             scanned = m.start();
             // A match spanning newlines is attributed to the line it starts on.
@@ -2274,15 +2333,20 @@ impl EditorState {
             return;
         };
         let text = self.buf.text();
-        // Work in byte offsets, then convert to a char index.
+        let Some((lo, hi)) = self.search_bounds(&text, ls.in_selection) else {
+            return;
+        };
+        // Work in byte offsets, then convert to a char index. The whole text is
+        // searched (so `^`, `$` and `\b` see what surrounds a block) and only
+        // matches inside the bounds count.
         let cur_byte = char_to_byte(&text, self.cursor);
+        let inside = |m: &regex::Match| m.start() >= lo && m.end() <= hi;
         let found = if ls.backwards {
-            re.find_iter(&text)
-                .filter(|m| m.start() < cur_byte)
-                .last()
-                .or_else(|| re.find_iter(&text).last())
+            let before = re.find_iter(&text).filter(|m| inside(m) && m.start() < cur_byte).last();
+            before.or_else(|| re.find_iter(&text).filter(inside).last())
         } else {
-            re.find_at(&text, (cur_byte + 1).min(text.len())).or_else(|| re.find(&text))
+            let from = (cur_byte + 1).max(lo).min(text.len());
+            re.find_at(&text, from).filter(inside).or_else(|| re.find_at(&text, lo).filter(inside))
         };
         match found {
             Some(m) => {
@@ -2293,8 +2357,9 @@ impl EditorState {
         }
     }
 
-    /// Replace all matches; returns the count. Done as a single buffer edit so
-    /// it is one undo step.
+    /// Replace all matches (inside the marked block, with "In selection");
+    /// returns the count, or `None` when nothing could be searched (the status
+    /// says why). Done as a single buffer edit so it is one undo step.
     fn replace_all(
         &mut self,
         search: &str,
@@ -2302,35 +2367,57 @@ impl EditorState {
         regex: bool,
         case_sensitive: bool,
         whole_words: bool,
-    ) -> usize {
+    ) -> Option<usize> {
         if search.is_empty() {
-            return 0;
+            return Some(0);
         }
         let Some(re) = Self::build_regex(search, regex, case_sensitive, whole_words) else {
             self.status = "Invalid search pattern".to_string();
-            return 0;
+            return None;
         };
         let text = self.buf.text();
-        let count = re.find_iter(&text).count();
-        if count == 0 {
-            return 0;
+        let in_selection = self.search_in_selection;
+        let (lo, hi) = self.search_bounds(&text, in_selection)?;
+        // Rebuild just the searched range, matching against the whole text so
+        // anchors and word boundaries see the context around a block. In
+        // literal mode the replacement is verbatim; in regex mode $1 refs work.
+        let mut out = String::with_capacity(hi - lo);
+        let mut last = lo;
+        let mut count = 0;
+        for caps in re.captures_iter(&text) {
+            let m = caps.get(0).expect("group 0 is the match");
+            if m.start() < lo || m.end() > hi {
+                continue;
+            }
+            out.push_str(&text[last..m.start()]);
+            if regex {
+                caps.expand(replacement, &mut out);
+            } else {
+                out.push_str(replacement);
+            }
+            last = m.end();
+            count += 1;
         }
-        // In literal mode replacement is verbatim; in regex mode allow $1 refs.
-        let new_text = if regex {
-            re.replace_all(&text, replacement).into_owned()
-        } else {
-            re.replace_all(&text, regex::NoExpand(replacement)).into_owned()
-        };
-        let len = self.buf.len_chars();
-        self.cursor = self.buf.replace_range(0, len, &new_text).min(new_text.chars().count());
+        if count == 0 {
+            return Some(0);
+        }
+        out.push_str(&text[last..hi]);
+        let (start, end) = (text[..lo].chars().count(), text[..hi].chars().count());
+        let new_len = out.chars().count();
+        self.cursor = self.buf.replace_range(start, end, &out).min(start + new_len);
         self.cursor = self.cursor.min(self.buf.len_chars());
         self.dirty = true;
         self.clear_marks();
-        // The whole buffer was rewritten — re-highlight from the top.
-        if let Some(hl) = self.hl.as_mut() {
-            hl.invalidate(0);
+        if in_selection {
+            // The block now holds the replaced text: keep it marked, so a
+            // further operation applies to the same lines.
+            self.block = Some((start, start + new_len));
         }
-        count
+        // Re-highlight from where the edit began.
+        if let Some(hl) = self.hl.as_mut() {
+            hl.invalidate(self.buf.char_to_line(start));
+        }
+        Some(count)
     }
 
     // -- Movement ----------------------------------------------------------
@@ -3143,6 +3230,47 @@ mod tests {
         let mut e = ed("a b a b");
         e.apply_search_replace(true, "a", "X", false, false, false, false, false);
         assert_eq!(e.contents(), "X b X b");
+    }
+
+    /// "In selection" replaces only inside the marked block — keeping it
+    /// marked — and anchors still see the lines around it.
+    #[test]
+    fn replace_in_selection_touches_only_the_block() {
+        let mut e = ed("a1\na2\na3\na4\n");
+        // Mark lines 2–3.
+        e.block = Some((3, 9));
+        e.set_search_in_selection(true);
+        e.apply_search_replace(true, "^a", "B", true, true, false, false, false);
+        assert_eq!(e.contents(), "a1\nB2\nB3\na4\n");
+        assert_eq!(e.block, Some((3, 9)), "the block stays marked");
+
+        // Find next stays inside the block, wrapping within it.
+        e.cursor = 0;
+        e.apply_search_replace(false, "B", "", false, true, false, false, false);
+        assert_eq!(e.cursor, 3);
+        e.apply_search_replace(false, "B", "", false, true, false, false, false);
+        assert_eq!(e.cursor, 6);
+        e.apply_search_replace(false, "B", "", false, true, false, false, false);
+        assert_eq!(e.cursor, 3, "wraps within the block");
+
+        // Without a block there is nothing to search in.
+        let mut e = ed("a a");
+        e.set_search_in_selection(true);
+        e.apply_search_replace(true, "a", "X", false, false, false, false, false);
+        assert_eq!(e.contents(), "a a");
+        assert_eq!(e.status, "No block is marked");
+    }
+
+    /// Hexadecimal terms are the bytes of the text in the file's encoding.
+    #[test]
+    fn hex_terms_are_read_in_the_buffers_encoding() {
+        let mut e = ed("café");
+        assert_eq!(e.hex_terms_as_text("c3 a9", "65", true), Some(("é".into(), "e".into())));
+        assert_eq!(e.hex_terms_as_text("e9", "", false), None, "not UTF-8");
+        assert!(e.status.contains("UTF-8"), "{}", e.status);
+        assert_eq!(e.hex_terms_as_text("zz", "", false), None);
+        let mut e = EditorState::from_bytes("t".into(), VfsPath::local("/tmp/x"), b"caf\xe9");
+        assert_eq!(e.hex_terms_as_text("e9", "", false), Some(("é".into(), String::new())));
     }
 
     #[test]

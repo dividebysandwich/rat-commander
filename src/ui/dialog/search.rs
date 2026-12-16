@@ -19,6 +19,8 @@ pub struct SearchReplaceParams {
     pub backwards: bool,
     /// Hex mode was selected: search/replacement are hex byte strings.
     pub hex: bool,
+    /// Only within the marked block.
+    pub in_selection: bool,
     /// "Find all" was pressed rather than OK: highlight every matching line
     /// instead of jumping to the next match.
     pub find_all: bool,
@@ -39,7 +41,6 @@ pub struct SearchReplaceDialog {
     backwards: bool,
     in_selection: bool,
     whole_words: bool,
-    all_charsets: bool,
     focus: usize,
 }
 
@@ -82,7 +83,6 @@ impl SearchReplaceDialog {
             backwards: false,
             in_selection: false,
             whole_words: false,
-            all_charsets: false,
             focus: 0,
         }
     }
@@ -100,7 +100,7 @@ impl SearchReplaceDialog {
             v.push(SrFocus::Repl);
         }
         v.extend([SrFocus::Mode(0), SrFocus::Mode(1), SrFocus::Mode(2), SrFocus::Mode(3)]);
-        v.extend((0..5).map(SrFocus::Check));
+        v.extend((0..4).map(SrFocus::Check));
         v.extend((0..self.buttons().len()).map(SrFocus::Button));
         v
     }
@@ -248,7 +248,7 @@ impl SearchReplaceDialog {
         }
         // Options block: radios (left half) + checkboxes (right half).
         let opt_y = inner.y + if self.replace { 5 } else { 3 };
-        if row >= opt_y && row < opt_y + 5 {
+        if row >= opt_y && row < opt_y + 4 {
             let r = (row - opt_y) as usize;
             let base = if self.replace { 2 } else { 1 };
             if col < inner.x + inner.width / 2 {
@@ -271,7 +271,6 @@ impl SearchReplaceDialog {
             1 => self.backwards = !self.backwards,
             2 => self.in_selection = !self.in_selection,
             3 => self.whole_words = !self.whole_words,
-            4 => self.all_charsets = !self.all_charsets,
             _ => {}
         }
     }
@@ -292,6 +291,7 @@ impl SearchReplaceDialog {
             whole_words: self.whole_words,
             backwards: self.backwards,
             hex: self.mode == 2,
+            in_selection: self.in_selection,
             // Set by `activate` for the "Find all" button; a plain OK leaves it off.
             find_all: false,
         }
@@ -353,16 +353,10 @@ impl SearchReplaceDialog {
 
         // Options: radios (left) + checkboxes (right).
         let radios = ["Normal", "Regular expression", "Hexadecimal", "Wildcard search"];
-        let checks = ["Case sensitive", "Backwards", "In selection", "Whole words", "All charsets"];
-        let check_vals = [
-            self.case_sensitive,
-            self.backwards,
-            self.in_selection,
-            self.whole_words,
-            self.all_charsets,
-        ];
+        let checks = ["Case sensitive", "Backwards", "In selection", "Whole words"];
+        let check_vals = [self.case_sensitive, self.backwards, self.in_selection, self.whole_words];
         let half = inner.width / 2;
-        for row in 0..5u16 {
+        for row in 0..4u16 {
             let ry = y + row;
             if ry >= inner.y + inner.height - 1 {
                 break;
@@ -441,6 +435,17 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    /// "In selection" reaches the search; the four checkboxes are all live.
+    #[test]
+    fn in_selection_is_passed_on() {
+        let mut d = SearchReplaceDialog::new(true, "a".into(), "b".into());
+        assert!(!d.params().in_selection);
+        d.toggle_check(2);
+        assert!(d.params().in_selection);
+        let checks = d.items().iter().filter(|f| matches!(f, SrFocus::Check(_))).count();
+        assert_eq!(checks, 4, "no checkbox that does nothing");
     }
 
     #[test]

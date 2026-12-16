@@ -993,6 +993,7 @@ async fn editor_search_terms_persist_app_wide() {
         whole_words: false,
         backwards: false,
         hex,
+        in_selection: false,
         find_all: false,
     };
 

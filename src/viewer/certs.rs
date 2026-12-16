@@ -474,6 +474,7 @@ mod tests {
             whole_words: false,
             backwards: false,
             hex: false,
+            in_selection: false,
             find_all: true,
         });
         let view = v.active_certs().unwrap();

@@ -1552,9 +1552,12 @@ the same dialog, and the viewer (F3) uses it too:
 - **Mode** — **Normal** (literal text), **Regular expression**, **Hex** (byte
   strings like `48 65 6c`), or **Wildcard** (`*` and `?`). In regex mode `^` and
   `$` anchor to **each line**, so `^fn ` finds every line starting with `fn `;
-  `.` does not cross a line break.
-- **Options** — *Case sensitive*, *Backwards*, *Whole words*, and, when
-  replacing, *In selection*.
+  `.` does not cross a line break. In a text file, **Hex** searches for the text
+  those bytes are in the file's encoding (`c3 a9` is `é` in UTF-8).
+- **Options** — *Case sensitive*, *Backwards*, *Whole words*, and *In
+  selection*, which searches — and replaces — only inside the marked block (the
+  block stays marked after a replace; `^` and `$` still see the lines around
+  it). In the hex editor *In selection* is not available.
 - **Buttons** — **OK** finds the next match (pressing Enter from any field does
   the same), **Cancel** closes, and **Find all** — between them — highlights
   **every line holding the term** at once.
