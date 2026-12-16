@@ -826,3 +826,10 @@ code = "hi"
 "&Pretty-print" = "सुंदर प्रारूप (&P)"
 "&Minify" = "संक्षिप्त करें (&M)"
 "&Sort keys" = "कुंजियाँ क्रमबद्ध करें (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "छोड़े गए आइटम"
+"The operation finished, but these items were left out:" = "कार्रवाई पूरी हुई, लेकिन ये आइटम छोड़ दिए गए:"
+"symbolic link not created" = "सिम्बॉलिक लिंक नहीं बना"
+"special file (pipe, device or socket) not copied" = "विशेष फ़ाइल (पाइप, डिवाइस या सॉकेट) कॉपी नहीं हुई"
+"the destination is the source itself" = "गंतव्य स्वयं स्रोत ही है"

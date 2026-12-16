@@ -826,3 +826,10 @@ code = "hu"
 "&Pretty-print" = "Olvasható formázás (&P)"
 "&Minify" = "Tömörítés (&M)"
 "&Sort keys" = "Kulcsok rendezése (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Kihagyott elemek"
+"The operation finished, but these items were left out:" = "A művelet befejeződött, de ezek az elemek kimaradtak:"
+"symbolic link not created" = "a szimbolikus link nem jött létre"
+"special file (pipe, device or socket) not copied" = "speciális fájl (cső, eszköz vagy socket) nem lett másolva"
+"the destination is the source itself" = "a cél maga a forrás"

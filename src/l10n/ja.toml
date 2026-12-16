@@ -826,3 +826,10 @@ code = "ja"
 "&Pretty-print" = "整形(&P)"
 "&Minify" = "圧縮(&M)"
 "&Sort keys" = "キーを並べ替え(&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "スキップされた項目"
+"The operation finished, but these items were left out:" = "操作は完了しましたが、次の項目は処理されませんでした:"
+"symbolic link not created" = "シンボリックリンクを作成できませんでした"
+"special file (pipe, device or socket) not copied" = "特殊ファイル（パイプ、デバイス、ソケット）はコピーされませんでした"
+"the destination is the source itself" = "コピー先がコピー元そのものです"

@@ -826,3 +826,10 @@ code = "pt"
 "&Pretty-print" = "Formatar legível (&P)"
 "&Minify" = "Minificar (&M)"
 "&Sort keys" = "Ordenar chaves (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Itens ignorados"
+"The operation finished, but these items were left out:" = "A operação terminou, mas estes itens foram deixados de fora:"
+"symbolic link not created" = "link simbólico não criado"
+"special file (pipe, device or socket) not copied" = "arquivo especial (pipe, dispositivo ou socket) não copiado"
+"the destination is the source itself" = "o destino é a própria origem"

@@ -835,3 +835,10 @@ code = "en"
 "&Pretty-print" = "&Pretty-print"
 "&Minify" = "&Minify"
 "&Sort keys" = "&Sort keys"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Skipped items"
+"The operation finished, but these items were left out:" = "The operation finished, but these items were left out:"
+"symbolic link not created" = "symbolic link not created"
+"special file (pipe, device or socket) not copied" = "special file (pipe, device or socket) not copied"
+"the destination is the source itself" = "the destination is the source itself"

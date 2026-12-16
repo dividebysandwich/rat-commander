@@ -7265,3 +7265,17 @@ async fn command_line_start_dirs_open_in_the_panels_with_the_cursor_on_a_named_f
     assert_eq!(st.last_local_cwd[1], VfsPath::local(root.join("b")));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn a_transfer_that_left_items_out_lists_them() {
+    let (tx, _rx) = async_bridge::channel();
+    let mut st = AppState::new(tx);
+    let items = vec!["/a/link — symbolic link not created: unsupported".to_string()];
+    st.apply_event(AppEvent::TaskDone {
+        id: 42,
+        outcome: crate::ops::progress::TaskOutcome::Skipped(items),
+    })
+    .await;
+    let Some(Dialog::GitOutput(d)) = &st.dialog else { panic!("a list of what was skipped") };
+    assert_eq!(d.title, "Skipped items");
+}

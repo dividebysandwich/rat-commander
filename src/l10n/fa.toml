@@ -830,3 +830,10 @@ rtl = true
 "&Pretty-print" = "قالب‌بندی خوانا (&P)"
 "&Minify" = "فشرده‌سازی (&M)"
 "&Sort keys" = "مرتب‌سازی کلیدها (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "موارد ردشده"
+"The operation finished, but these items were left out:" = "عملیات به پایان رسید، اما این موارد کنار گذاشته شدند:"
+"symbolic link not created" = "پیوند نمادین ساخته نشد"
+"special file (pipe, device or socket) not copied" = "فایل ویژه (لوله، دستگاه یا سوکت) کپی نشد"
+"the destination is the source itself" = "مقصد همان مبدأ است"

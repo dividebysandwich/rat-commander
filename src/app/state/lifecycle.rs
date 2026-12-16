@@ -714,8 +714,25 @@ impl AppState {
                 }
                 // Drop the finished task from an open "Background operations" list.
                 self.refresh_background_ops();
-                if let TaskOutcome::Failed(msg) = outcome {
-                    self.dialog = Some(Dialog::Message(MessageDialog::error(msg)));
+                match outcome {
+                    TaskOutcome::Failed(msg) => {
+                        self.dialog = Some(Dialog::Message(MessageDialog::error(msg)));
+                    }
+                    // Say what was left out, so nothing goes missing silently.
+                    TaskOutcome::Skipped(items) => {
+                        let text = format!(
+                            "{}\n\n{}",
+                            crate::l10n::tr(
+                                "The operation finished, but these items were left out:"
+                            ),
+                            items.join("\n")
+                        );
+                        self.dialog = Some(Dialog::GitOutput(GitOutputDialog::plain(
+                            crate::l10n::tr("Skipped items"),
+                            &text,
+                        )));
+                    }
+                    TaskOutcome::Done | TaskOutcome::Cancelled => {}
                 }
                 // Drop only the selection that was just operated on: the marked
                 // set on the panel the op's sources came from. A selection sitting
@@ -748,7 +765,8 @@ impl AppState {
                 self.stashed_progress = None;
                 // Report the outcome (this replaces the progress / abort dialog).
                 match outcome {
-                    TaskOutcome::Done => {
+                    // (A flash never skips anything.)
+                    TaskOutcome::Done | TaskOutcome::Skipped(_) => {
                         self.show_info("Flash complete", "The image was written successfully.")
                     }
                     TaskOutcome::Cancelled => self.show_info(
@@ -766,7 +784,7 @@ impl AppState {
                 self.flash_tasks.remove(&id);
                 self.stashed_progress = None;
                 match outcome {
-                    TaskOutcome::Done => self
+                    TaskOutcome::Done | TaskOutcome::Skipped(_) => self
                         .show_info("Image created", "The device image was written successfully."),
                     TaskOutcome::Cancelled => self.show_info(
                         "Imaging aborted",

@@ -28,6 +28,10 @@ pub struct ProgressUpdate {
 #[derive(Debug, Clone)]
 pub enum TaskOutcome {
     Done,
+    /// Finished, but these items were left out — each a path and the reason,
+    /// ready to list for the user (a symlink the destination cannot hold, a
+    /// pipe or device, …).
+    Skipped(Vec<String>),
     Cancelled,
     Failed(String),
 }

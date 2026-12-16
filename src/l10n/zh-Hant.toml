@@ -826,3 +826,10 @@ code = "zh-Hant"
 "&Pretty-print" = "美化格式(&P)"
 "&Minify" = "壓縮(&M)"
 "&Sort keys" = "排序鍵(&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "已略過的項目"
+"The operation finished, but these items were left out:" = "操作已完成，但以下項目被略過："
+"symbolic link not created" = "未建立符號連結"
+"special file (pipe, device or socket) not copied" = "未複製特殊檔案（管道、裝置或通訊端）"
+"the destination is the source itself" = "目的地就是來源本身"

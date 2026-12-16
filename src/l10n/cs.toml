@@ -826,3 +826,10 @@ code = "cs"
 "&Pretty-print" = "Čitelně zformátovat (&P)"
 "&Minify" = "Minifikovat (&M)"
 "&Sort keys" = "Seřadit klíče (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Přeskočené položky"
+"The operation finished, but these items were left out:" = "Operace skončila, ale tyto položky byly vynechány:"
+"symbolic link not created" = "symbolický odkaz nebyl vytvořen"
+"special file (pipe, device or socket) not copied" = "speciální soubor (roura, zařízení nebo soket) nebyl zkopírován"
+"the destination is the source itself" = "cíl je samotný zdroj"

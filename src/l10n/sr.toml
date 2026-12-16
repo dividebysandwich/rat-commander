@@ -826,3 +826,10 @@ code = "sr"
 "&Pretty-print" = "Čitljivo formatiraj (&P)"
 "&Minify" = "Minifikuj (&M)"
 "&Sort keys" = "Sortiraj ključeve (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Прескочене ставке"
+"The operation finished, but these items were left out:" = "Операција је завршена, али ове ставке су изостављене:"
+"symbolic link not created" = "симболичка веза није направљена"
+"special file (pipe, device or socket) not copied" = "посебна датотека (цев, уређај или сокет) није копирана"
+"the destination is the source itself" = "одредиште је сам извор"

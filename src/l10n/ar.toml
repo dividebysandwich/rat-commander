@@ -830,3 +830,10 @@ rtl = true
 "&Pretty-print" = "تنسيق مقروء (&P)"
 "&Minify" = "تصغير (&M)"
 "&Sort keys" = "ترتيب المفاتيح (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "العناصر المتخطاة"
+"The operation finished, but these items were left out:" = "انتهت العملية، لكن تم تخطي هذه العناصر:"
+"symbolic link not created" = "لم يُنشأ الرابط الرمزي"
+"special file (pipe, device or socket) not copied" = "لم يُنسخ الملف الخاص (أنبوب أو جهاز أو مقبس)"
+"the destination is the source itself" = "الوجهة هي المصدر نفسه"

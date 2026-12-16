@@ -109,6 +109,17 @@ impl VfsEntry {
     pub fn is_socket(&self) -> bool {
         self.ifmt() == Some(0o140000)
     }
+    /// A pipe, device or socket — something that is not a regular file even
+    /// where a backend lists it as one (SFTP reports only the type bits).
+    /// Opening one to copy it would block (a pipe), never end (`/dev/zero`) or
+    /// fail; there is no content to copy.
+    pub fn is_special(&self) -> bool {
+        self.kind == VfsKind::Other
+            || self.is_fifo()
+            || self.is_char_device()
+            || self.is_block_device()
+            || self.is_socket()
+    }
 }
 
 /// What a backend can and cannot do. Drives which menu items / dialogs are

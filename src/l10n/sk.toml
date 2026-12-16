@@ -826,3 +826,10 @@ code = "sk"
 "&Pretty-print" = "Čitateľne naformátovať (&P)"
 "&Minify" = "Minifikovať (&M)"
 "&Sort keys" = "Zoradiť kľúče (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Preskočené položky"
+"The operation finished, but these items were left out:" = "Operácia skončila, ale tieto položky boli vynechané:"
+"symbolic link not created" = "symbolický odkaz nebol vytvorený"
+"special file (pipe, device or socket) not copied" = "špeciálny súbor (rúra, zariadenie alebo soket) nebol skopírovaný"
+"the destination is the source itself" = "cieľ je samotný zdroj"

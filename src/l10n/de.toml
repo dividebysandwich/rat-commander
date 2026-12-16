@@ -831,3 +831,10 @@ code = "de"
 "&Pretty-print" = "&Lesbar einrücken"
 "&Minify" = "&Minimieren"
 "&Sort keys" = "&Schlüssel sortieren"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Übersprungene Einträge"
+"The operation finished, but these items were left out:" = "Der Vorgang ist abgeschlossen, aber diese Einträge wurden ausgelassen:"
+"symbolic link not created" = "symbolischer Link nicht angelegt"
+"special file (pipe, device or socket) not copied" = "Spezialdatei (Pipe, Gerät oder Socket) nicht kopiert"
+"the destination is the source itself" = "das Ziel ist die Quelle selbst"

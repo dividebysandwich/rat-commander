@@ -55,10 +55,12 @@ pub async fn run(
         file_done: 0,
         current_name: String::new(),
         last_emit: Instant::now(),
+        skipped: Vec::new(),
     };
 
     match engine.execute(&req).await {
-        Ok(()) => TaskOutcome::Done,
+        Ok(()) if engine.skipped.is_empty() => TaskOutcome::Done,
+        Ok(()) => TaskOutcome::Skipped(engine.skipped),
         Err(Error::Cancelled) => TaskOutcome::Cancelled,
         Err(e) => TaskOutcome::Failed(e.to_string()),
     }
@@ -86,9 +88,21 @@ struct Engine {
     file_done: u64,
     current_name: String,
     last_emit: Instant,
+    /// What was left out and why (see [`TaskOutcome::Skipped`]).
+    skipped: Vec<String>,
 }
 
 impl Engine {
+    /// Note an item left out, for the report at the end. `reason` is an English
+    /// source string, translated here; `detail` (an error) is appended as is.
+    fn note_skipped(&mut self, path: &VfsPath, reason: &str, detail: Option<String>) {
+        let reason = crate::l10n::tr(reason);
+        self.skipped.push(match detail {
+            Some(d) => format!("{} — {reason}: {d}", path.display()),
+            None => format!("{} — {reason}", path.display()),
+        });
+    }
+
     async fn execute(&mut self, req: &OpRequest) -> Result<()> {
         // A sync plan already knows its sizes, so it needs no pre-scan walk —
         // the totals come straight off the steps.
@@ -142,13 +156,13 @@ impl Engine {
                     // Refuse to copy/move something onto itself or into one of
                     // its own subdirectories (which would truncate the file or
                     // recurse forever). Skip the source entirely.
-                    if same_backend && is_self_or_descendant(&dst, src) {
-                        continue;
-                    }
-                    // The same, once symlinks are followed: a destination folder
+                    // The same once symlinks are followed: a destination folder
                     // that is a link back to the source's own folder (or into
                     // the source directory) names the very same file.
-                    if same_backend && lands_on_itself(src, &dst).await {
+                    if same_backend
+                        && (is_self_or_descendant(&dst, src) || lands_on_itself(src, &dst).await)
+                    {
+                        self.note_skipped(&dst, "the destination is the source itself", None);
                         continue;
                     }
 
@@ -330,13 +344,29 @@ impl Engine {
                 VfsKind::Symlink => {
                     // Recreate the link if the destination backend supports it;
                     // only report success (safe to remove the source) if it took.
-                    let recreated = match entry.symlink_target {
-                        Some(target) => dst_fs.symlink(&target, &dst).await.is_ok(),
-                        None => false,
+                    let result = match &entry.symlink_target {
+                        Some(target) => dst_fs.symlink(target, &dst).await,
+                        None => Err(Error::other("the link's target cannot be read")),
                     };
+                    if let Err(e) = &result {
+                        self.note_skipped(&src, "symbolic link not created", Some(e.to_string()));
+                    }
                     self.files_done += 1;
                     self.emit(true);
-                    Ok(recreated)
+                    Ok(result.is_ok())
+                }
+                _ if entry.is_special() => {
+                    // A pipe, device or socket has no content to copy; reading
+                    // one would hang or never end. Leave it (and, for a move,
+                    // its source) where it is.
+                    self.note_skipped(
+                        &src,
+                        "special file (pipe, device or socket) not copied",
+                        None,
+                    );
+                    self.files_done += 1;
+                    self.emit(true);
+                    Ok(false)
                 }
                 _ => {
                     // Resolve a conflict if the destination file already exists.
@@ -344,7 +374,10 @@ impl Engine {
                         // The destination is the source file itself, reached
                         // through a symlink or a hard link: writing it would
                         // truncate the very file being read.
-                        Ok(_) if lands_on_itself(&src, &dst).await => CopyAction::Skip,
+                        Ok(_) if lands_on_itself(&src, &dst).await => {
+                            self.note_skipped(&dst, "the destination is the source itself", None);
+                            CopyAction::Skip
+                        }
                         Ok(dst_entry) => {
                             self.resolve_conflict(&src, &entry, &dst, &dst_entry).await?
                         }
@@ -1084,7 +1117,7 @@ mod tests {
                 steps: Vec::new(),
             };
             let outcome = run(9, req, tx, CancelToken::new(), reply_rx).await;
-            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert!(matches!(outcome, TaskOutcome::Skipped(_)), "{kind:?}: {outcome:?}");
             // The file must be untouched (not truncated, not deleted).
             assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} left file intact");
 
@@ -1117,6 +1150,11 @@ mod tests {
             let run = run(9, req, tx, CancelToken::new(), reply_rx);
             tokio::time::timeout(std::time::Duration::from_secs(10), run).await.expect("finishes")
         };
+        // The refusal is reported, not silent.
+        let reported_self = |o: &TaskOutcome| {
+            matches!(o, TaskOutcome::Skipped(items)
+                if items.len() == 1 && items[0].contains("the destination is the source itself"))
+        };
         for kind in [OpKind::Copy, OpKind::Move] {
             let root = unique_dir("selflink");
             let file = root.join("f.txt");
@@ -1124,7 +1162,7 @@ mod tests {
             // `link` is the root folder itself under another name.
             std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
             let outcome = run_op(kind, file.clone(), root.join("link")).await;
-            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert!(reported_self(&outcome), "{kind:?}: {outcome:?}");
             assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} through a dir link");
 
             // A destination file that is a link to the source, or a hard link.
@@ -1132,13 +1170,13 @@ mod tests {
             std::fs::create_dir_all(&other).unwrap();
             std::os::unix::fs::symlink(&file, other.join("f.txt")).unwrap();
             let outcome = run_op(kind, file.clone(), other.clone()).await;
-            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert!(reported_self(&outcome), "{kind:?}: {outcome:?}");
             assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} onto a file link");
             let hard = root.join("hard");
             std::fs::create_dir_all(&hard).unwrap();
             std::fs::hard_link(&file, hard.join("f.txt")).unwrap();
             let outcome = run_op(kind, file.clone(), hard.clone()).await;
-            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert!(reported_self(&outcome), "{kind:?}: {outcome:?}");
             assert_eq!(std::fs::read(&file).unwrap(), b"DATA", "{kind:?} onto a hard link");
 
             // A directory copied into itself through a link inside it.
@@ -1147,12 +1185,98 @@ mod tests {
             std::fs::write(dir.join("inner.txt"), b"x").unwrap();
             std::os::unix::fs::symlink(&dir, dir.join("loop")).unwrap();
             let outcome = run_op(kind, dir.clone(), dir.join("loop")).await;
-            assert!(matches!(outcome, TaskOutcome::Done), "{kind:?}: {outcome:?}");
+            assert!(reported_self(&outcome), "{kind:?}: {outcome:?}");
             assert_eq!(std::fs::read(dir.join("inner.txt")).unwrap(), b"x", "{kind:?} dir");
             assert!(!dir.join("d").exists(), "{kind:?}: nothing was copied into itself");
 
             std::fs::remove_dir_all(&root).ok();
         }
+    }
+
+    /// What the destination cannot hold is reported at the end, and a pipe is
+    /// never opened (which would hang the copy): a symlink copied to a backend
+    /// without links, and a FIFO, both show up in the outcome — and a move keeps
+    /// both sources.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_and_pipes_that_cannot_be_copied_are_reported() {
+        let root = unique_dir("skipreport");
+        let src = root.join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("plain.txt"), b"x").unwrap();
+        nix::unistd::mkfifo(&src.join("pipe"), nix::sys::stat::Mode::from_bits_truncate(0o644))
+            .unwrap();
+        std::os::unix::fs::symlink("plain.txt", src.join("link")).unwrap();
+        let dst_dir = root.join("dst");
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        /// A local destination that cannot create symlinks (like FTP or a zip).
+        struct NoLinks(LocalFs);
+        #[async_trait::async_trait]
+        impl Vfs for NoLinks {
+            fn scheme(&self) -> &str {
+                self.0.scheme()
+            }
+            fn capabilities(&self) -> crate::vfs::Capabilities {
+                self.0.capabilities()
+            }
+            async fn read_dir(&self, p: &VfsPath) -> Result<Vec<crate::vfs::VfsEntry>> {
+                self.0.read_dir(p).await
+            }
+            async fn stat(&self, p: &VfsPath) -> Result<crate::vfs::VfsEntry> {
+                self.0.stat(p).await
+            }
+            async fn open_read(&self, p: &VfsPath) -> Result<crate::vfs::BoxRead> {
+                self.0.open_read(p).await
+            }
+            async fn open_write(
+                &self,
+                p: &VfsPath,
+                m: crate::vfs::WriteMeta,
+            ) -> Result<crate::vfs::BoxWrite> {
+                self.0.open_write(p, m).await
+            }
+            async fn mkdir(&self, p: &VfsPath) -> Result<()> {
+                self.0.mkdir(p).await
+            }
+            async fn remove_file(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_file(p).await
+            }
+            async fn remove_dir(&self, p: &VfsPath) -> Result<()> {
+                self.0.remove_dir(p).await
+            }
+            async fn rename(&self, a: &VfsPath, b: &VfsPath) -> Result<()> {
+                self.0.rename(a, b).await
+            }
+        }
+
+        let src_fs: Arc<dyn Vfs> = Arc::new(LocalFs::new());
+        let dst_fs: Arc<dyn Vfs> = Arc::new(NoLinks(LocalFs::new()));
+        let (tx, _rx) = async_bridge::channel();
+        let (_reply_tx, reply_rx) = mpsc::channel(1);
+        let req = OpRequest {
+            kind: OpKind::Move,
+            src_fs,
+            sources: vec![VfsPath::local(&src)],
+            dst_fs: Some(dst_fs),
+            dst_dir: Some(VfsPath::local(&dst_dir)),
+            dst_name: None,
+            overwrite_all: false,
+            steps: Vec::new(),
+        };
+        let run = run(3, req, tx, CancelToken::new(), reply_rx);
+        let outcome =
+            tokio::time::timeout(std::time::Duration::from_secs(10), run).await.expect("no hang");
+        let TaskOutcome::Skipped(items) = &outcome else { panic!("{outcome:?}") };
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert!(items.iter().any(|i| i.contains("/link") && i.contains("symbolic link")));
+        assert!(items.iter().any(|i| i.contains("/pipe") && i.contains("special file")));
+        // The regular file moved; what could not be copied stayed behind.
+        assert_eq!(std::fs::read(dst_dir.join("src/plain.txt")).unwrap(), b"x");
+        assert!(!dst_dir.join("src/pipe").exists());
+        assert!(src.join("pipe").exists() && src.join("link").symlink_metadata().is_ok());
+
+        std::fs::remove_dir_all(&root).ok();
     }
 
     #[tokio::test]
@@ -1177,7 +1301,7 @@ mod tests {
             steps: Vec::new(),
         };
         let outcome = run(10, req, tx, CancelToken::new(), reply_rx).await;
-        assert!(matches!(outcome, TaskOutcome::Done), "{outcome:?}");
+        assert!(matches!(outcome, TaskOutcome::Skipped(_)), "{outcome:?}");
         assert!(!dir.join("d").exists(), "must not recurse into itself");
 
         std::fs::remove_dir_all(&root).ok();

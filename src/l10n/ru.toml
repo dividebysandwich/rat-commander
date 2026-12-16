@@ -826,3 +826,10 @@ code = "ru"
 "&Pretty-print" = "Отформатировать (&P)"
 "&Minify" = "Минифицировать (&M)"
 "&Sort keys" = "Сортировать ключи (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Пропущенные элементы"
+"The operation finished, but these items were left out:" = "Операция завершена, но эти элементы были пропущены:"
+"symbolic link not created" = "символьная ссылка не создана"
+"special file (pipe, device or socket) not copied" = "специальный файл (канал, устройство или сокет) не скопирован"
+"the destination is the source itself" = "назначение совпадает с источником"

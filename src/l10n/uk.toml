@@ -826,3 +826,10 @@ code = "uk"
 "&Pretty-print" = "Відформатувати (&P)"
 "&Minify" = "Мініфікувати (&M)"
 "&Sort keys" = "Сортувати ключі (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Пропущені елементи"
+"The operation finished, but these items were left out:" = "Операцію завершено, але ці елементи пропущено:"
+"symbolic link not created" = "символьне посилання не створено"
+"special file (pipe, device or socket) not copied" = "спеціальний файл (канал, пристрій або сокет) не скопійовано"
+"the destination is the source itself" = "призначення — це саме джерело"

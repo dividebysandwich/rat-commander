@@ -826,3 +826,10 @@ code = "nl"
 "&Pretty-print" = "Leesbaar opmaken (&P)"
 "&Minify" = "Minimaliseren (&M)"
 "&Sort keys" = "Sleutels sorteren (&S)"
+
+# -- File operations: skipped items report --
+"Skipped items" = "Overgeslagen items"
+"The operation finished, but these items were left out:" = "De bewerking is voltooid, maar deze items zijn overgeslagen:"
+"symbolic link not created" = "symbolische koppeling niet aangemaakt"
+"special file (pipe, device or socket) not copied" = "speciaal bestand (pipe, apparaat of socket) niet gekopieerd"
+"the destination is the source itself" = "de bestemming is de bron zelf"

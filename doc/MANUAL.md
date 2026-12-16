@@ -678,6 +678,15 @@ These operations work **transparently between local, remote and archive
 panels**, so copying a file onto an SFTP server or out of a `.zip` is the same
 F5 you already use.
 
+**What is left out is listed.** A few things cannot be copied, and the copy
+carries on without them; when it ends, a **Skipped items** window lists each one
+and why: a **symbolic link** the destination cannot hold (FTP, SCP and archives
+have no links), a **pipe, device or socket** (there is no content to copy — a
+pipe would block and a device such as `/dev/zero` never ends), and a destination
+that turns out to be the **source itself** — reached through a symlink or a hard
+link, which would otherwise empty the very file being read. A move leaves the
+source of anything skipped where it is.
+
 ### Background file transfers
 
 A **To Background** button is available on most progress dialogs and sends the
