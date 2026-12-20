@@ -5931,6 +5931,7 @@ async fn editor_options_reach_the_editor_and_the_config() {
         wrap_mode: crate::config::WrapMode::Dynamic,
         tab_spacing: 2,
         confirm_before_saving: false,
+        menu_bar: true,
         ..crate::config::EditorOptions::default()
     };
     st.handle_submit(Submit::EditorOptions(Box::new(opts.clone()))).await;

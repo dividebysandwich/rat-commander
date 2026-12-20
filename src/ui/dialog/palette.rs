@@ -49,6 +49,8 @@ pub enum BoolSetting {
     Truecolor,
     Animation,
     SystemStatus,
+    /// Keep the menu bar on the top row even while no menu is open.
+    MenuBar,
     CommandPrompt,
     ReshapeRtl,
     /// Re-read a panel when its directory changes on disk.

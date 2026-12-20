@@ -14,7 +14,9 @@ Press **F1** inside the program to read this manual at any time.
 The window is divided into four areas, top to bottom:
 
 - **Menu bar** (top row) — `Left  File  Command  Options  Right`. Open it with
-  **F9** (or `Alt` + its first letter).
+  **F9** (or `Alt` + its first letter). To give its row to the panels, turn off
+  *Options → Settings → Appearance → Always show the menu bar*; the bar then
+  appears only while a menu is open.
 - **Two panels** — the heart of the program. Each shows the contents of one
   directory. The **active panel** has a highlighted (brighter) border; it is the
   one your keystrokes act on. The other panel is usually the destination for
@@ -435,6 +437,9 @@ persist across runs and apply to every file opened afterwards.
 - **Group undo** — undo a run of typing in one step instead of per character.
 - **Word wrap line length** — the column *Format paragraph* and typewriter wrap
   break at.
+- **Always show the menu bar** — keep the menu bar on the top row, with the
+  status line below it, instead of showing it only while a menu is open (off by
+  default). A click on a title opens its menu.
 
 ### Spreadsheet grid (CSV / TSV files in the editor)
 
@@ -1609,7 +1614,8 @@ relabels the keys those modifiers reach — **F2 → Save as**, and with Shift a
 **F5 → InsFil**, **F7 → Again** and **F9 → Wrap**, with Ctrl **F9 → Hex** (on
 terminals that report held modifier keys via the enhanced keyboard protocol).
 
-**The menu.** **F9** opens a pulldown menu bar over the status row — see *The
+**The menu.** **F9** opens a pulldown menu bar over the status row (or above it,
+with *Always show the menu bar* on in the editor options) — see *The
 editor menu (F9)* in the key reference above for what each of its six menus
 offers, and *Editor options* for the settings dialog behind Options → General.
 
@@ -3480,8 +3486,9 @@ follows the focus as you move, so tabbing through a tab reads you its options.
 
 - **Appearance** — the **Theme**, **Animations**, **Nerd Font symbols**
   (per-file-type icons in the listing — see *Panels*; needs a Nerd Font in your
-  terminal), the **System status widget**, and when the **Screensaver** starts
-  and which **Screensaver style** it plays (see *Screensaver*).
+  terminal), the **System status widget**, **Always show the menu bar** (off
+  gives its row to the panels until a menu is opened; the editor has a setting of
+  its own, see *Editor options*), and when the **Screensaver** starts and which **Screensaver style** it plays (see *Screensaver*).
 - **Panels** — the number of **Brief view columns**, the **Thumbnail size** of
   the thumbnail grid (see *Thumbnails*), the **3D style**, the **Audio view**
   audio files open on (Spectrogram or Waveform — see *Audio view*), **Auto-play

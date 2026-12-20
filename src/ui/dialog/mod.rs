@@ -456,6 +456,8 @@ pub struct SettingsValues {
     /// Draw per-file-type Nerd Font glyphs in the listing.
     pub nerd_font: bool,
     pub system_status: bool,
+    /// Keep the menu bar on the top row even while no menu is open.
+    pub menu_bar: bool,
     /// Idle minutes before the screensaver starts; 0 is off.
     pub screensaver_minutes: u16,
     pub screensaver: crate::config::SaverKind,

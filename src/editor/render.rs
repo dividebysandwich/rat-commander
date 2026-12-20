@@ -24,8 +24,17 @@ pub fn draw(f: &mut Frame, area: Rect, ed: &mut EditorState, theme: &Theme) -> O
     if area.height < 3 {
         return None;
     }
-    let status = Rect { height: 1, ..area };
-    let body = Rect { y: area.y + 1, height: area.height - 2, ..area };
+    // With the menu bar always shown, it has the top row and the status line
+    // moves down one — unless that would leave no row for the text.
+    ed.menu_area = Rect { height: 1, ..area };
+    ed.menu_bar_shown = ed.options().menu_bar && area.height > 3;
+    let bar_h = u16::from(ed.menu_bar_shown);
+    if ed.menu_bar_shown {
+        let titles = crate::editor::menu::titles();
+        crate::ui::menubar::render_titles(f, ed.menu_area, theme, &titles, false);
+    }
+    let status = Rect { y: area.y + bar_h, height: 1, ..area };
+    let body = Rect { y: status.y + 1, height: area.height - 2 - bar_h, ..area };
     let footer = Rect { y: area.y + area.height - 1, height: 1, ..area };
     // A JSON file's text gives up its first columns to the error gutter —
     // always, not only while there are errors, so the text never shifts
@@ -43,7 +52,6 @@ pub fn draw(f: &mut Frame, area: Rect, ed: &mut EditorState, theme: &Theme) -> O
     ed.view_cols = text_area.width as usize;
     ed.text_area = text_area;
     ed.footer_area = footer;
-    ed.menu_area = status;
 
     // An audio file's tags are a page of their own, and they come first: the
     // byte editor, if one has been opened at all, is behind them and Alt-T is
@@ -96,8 +104,8 @@ pub fn draw(f: &mut Frame, area: Rect, ed: &mut EditorState, theme: &Theme) -> O
             render_help(f, area, theme);
             return None;
         }
-        // The open menu replaces the status row, as in mcedit, and hides the
-        // hardware cursor while it is up.
+        // The open menu takes the top row, as in mcedit, and hides the hardware
+        // cursor while it is up.
         if render_menu(f, area, ed, theme) {
             return None;
         }
@@ -162,8 +170,8 @@ pub fn draw(f: &mut Frame, area: Rect, ed: &mut EditorState, theme: &Theme) -> O
     cursor_pos
 }
 
-/// Draw the F9 pulldown over the top row (where the status line normally sits),
-/// the way mcedit does. Returns whether a menu was open — the caller then leaves
+/// Draw the F9 pulldown over the top row (where the status line sits, unless the
+/// menu bar is always shown), the way mcedit does. Returns whether a menu was open — the caller then leaves
 /// the hardware cursor hidden.
 fn render_menu(f: &mut Frame, area: Rect, ed: &mut EditorState, theme: &Theme) -> bool {
     let titles = crate::editor::menu::titles();

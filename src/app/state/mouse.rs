@@ -199,8 +199,11 @@ impl AppState {
                     self.open_background_ops();
                     return Flow::Continue;
                 }
-                // A click on the menu bar (top row) opens that menu.
-                if let Some(i) = MenuBarState::title_index_at(area, col, row) {
+                // A click on the menu bar (top row) opens that menu. With the bar
+                // hidden the row is the panels' own.
+                if self.menu_bar_shown()
+                    && let Some(i) = MenuBarState::title_index_at(area, col, row)
+                {
                     self.menu =
                         Some(MenuBarState::new(i, &self.session_list(), self.side_remote()));
                 } else if let Some((side, index)) = self.tab_at(col, row) {

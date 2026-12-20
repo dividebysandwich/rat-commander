@@ -1636,8 +1636,8 @@ fn settings_form_mouse_toggles_checkboxes_on_the_active_tab() {
     // Rows are counted from the box's top border: the tab strip is the first
     // interior row (+1), a blank row follows, and the page's first group box
     // starts at +3, so its fields run from +4. On Appearance the Display box
-    // holds Theme, Animations, Nerd Font symbols and System status widget; on
-    // Terminal the Capabilities box holds Graphics and Truecolor.
+    // holds Theme, Animations, Nerd Font symbols, System status widget and Always
+    // show the menu bar; on Terminal the Capabilities box holds Graphics and Truecolor.
     let area = Rect::new(0, 0, 80, 24);
     let cfg = crate::config::Config::default();
     let mut dlg = Dialog::Form(FormDialog::settings(&cfg, true)); // truecolor starts on
@@ -1858,6 +1858,8 @@ fn settings_group_counts_match_the_field_counts() {
         Some(d.form.field_count()),
         "EDITOR_OPTION_GROUPS counts must sum to the number of editor-option fields"
     );
+    let rect = d.outer_rect(Rect::new(0, 0, 80, 24));
+    assert!(rect.height <= 24, "the editor options need {} rows of 24", rect.height);
 }
 
 /// The Settings box has to fit a classic 80x24 terminal. If a field or group is
@@ -1902,6 +1904,7 @@ fn the_settings_form_round_trips_every_value() {
         animation: !d.animation,
         nerd_font: !d.nerd_font,
         system_status: !d.system_status,
+        menu_bar: !d.menu_bar,
         screensaver_minutes: 15,
         screensaver: SaverKind::Pipes,
         brief_columns: 4,
@@ -1942,6 +1945,7 @@ fn the_settings_form_round_trips_every_value() {
             assert_eq!(v.animation, cfg.animation);
             assert_eq!(v.nerd_font, cfg.nerd_font);
             assert_eq!(v.system_status, cfg.system_status);
+            assert_eq!(v.menu_bar, cfg.menu_bar);
             assert_eq!((v.screensaver_minutes, v.screensaver), (15, SaverKind::Pipes));
             assert_eq!(v.brief_columns, 4);
             assert_eq!(v.thumb_size, ThumbSize::Large);

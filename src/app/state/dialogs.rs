@@ -426,6 +426,7 @@ impl AppState {
                 cfg.animation = v.animation;
                 cfg.nerd_font = v.nerd_font;
                 cfg.system_status = v.system_status;
+                cfg.menu_bar = v.menu_bar;
                 cfg.screensaver_minutes = v.screensaver_minutes;
                 cfg.screensaver = v.screensaver;
                 // Panels. The watches follow `auto_refresh` and the 3D view's

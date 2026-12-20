@@ -311,6 +311,9 @@ pub struct EditorOptions {
     pub hex_inspector: bool,
     /// The data inspector reads the bytes big-endian.
     pub hex_inspector_big_endian: bool,
+    /// Keep the menu bar on the top row, above the status line, rather than
+    /// showing it over the status line only while a menu is open.
+    pub menu_bar: bool,
 }
 
 impl Default for EditorOptions {
@@ -334,6 +337,7 @@ impl Default for EditorOptions {
             group_undo: false,
             hex_inspector: false,
             hex_inspector_big_endian: false,
+            menu_bar: false,
         }
     }
 }
@@ -396,6 +400,10 @@ pub struct Config {
     pub animation: bool,
     /// Show the CPU/memory status widget in the menu bar.
     pub system_status: bool,
+    /// Keep the menu bar on the top row at all times. When off, the panels take
+    /// the row over and the bar shows only while a menu is open. (Missing from
+    /// an old config → the struct default, `true`.)
+    pub menu_bar: bool,
     /// Show the shell command line below the panels (Midnight Commander's
     /// Layout → "Command prompt"). When off, the row is reclaimed by the panels
     /// and typing a printable character starts a quick search instead of
@@ -553,6 +561,7 @@ impl Default for Config {
             truecolor: None,
             animation: false,
             system_status: true,
+            menu_bar: true,
             command_prompt: true,
             nerd_font: false,
             auto_refresh: true,

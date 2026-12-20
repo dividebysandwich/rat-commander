@@ -141,8 +141,12 @@ pub struct EditorState {
     /// mouse hit-testing.
     text_area: Rect,
     footer_area: Rect,
-    /// The status/menu-bar row, recorded by the renderer for menu hit-testing.
+    /// The menu bar's row (the top one), recorded by the renderer for menu
+    /// hit-testing.
     menu_area: Rect,
+    /// Whether that row holds the menu bar even while no menu is open, so a
+    /// click on it opens one. Recorded by the renderer too.
+    menu_bar_shown: bool,
     /// Where a left-drag selection began (char index), while a drag is active.
     mouse_anchor: Option<usize>,
     /// When `Some`, the editor is in (in-place, file-backed) hex mode.
@@ -324,6 +328,7 @@ impl EditorState {
             text_area: Rect::default(),
             footer_area: Rect::default(),
             menu_area: Rect::default(),
+            menu_bar_shown: false,
             mouse_anchor: None,
             hex: None,
             hl: None,
@@ -1649,6 +1654,22 @@ impl EditorState {
         // Any click dismisses the help overlay.
         if self.help_open && matches!(ev.kind, MouseEventKind::Down(_)) {
             self.help_open = false;
+            return EditorSignal::Stay;
+        }
+
+        // A click on a title of an always-shown menu bar opens that menu.
+        if self.menu_bar_shown
+            && matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+            && row == self.menu_area.y
+        {
+            let titles = menu::titles();
+            if let Some(i) = crate::ui::pulldown::title_index_at(&titles, self.menu_area, col, row)
+            {
+                // As for F9: a cell being edited is written back first.
+                self.commit_cell_edit();
+                self.status.clear();
+                self.open_menu(i);
+            }
             return EditorSignal::Stay;
         }
 
@@ -3073,6 +3094,49 @@ mod tests {
         e.footer_area = Rect::new(0, 7, 20, 1);
         e.view_rows = 5;
         e.view_cols = 20;
+    }
+
+    /// With "Always show the menu bar" on, the bar has the top row to itself:
+    /// the status line and the text move down one, and a click on a title opens
+    /// its menu. Off (the default), the status line is on top.
+    #[test]
+    fn an_always_shown_menu_bar_sits_above_the_status_line() {
+        use ratatui::{Terminal, backend::TestBackend};
+        let theme = crate::ui::theme::Theme::mc();
+        let mut t = Terminal::new(TestBackend::new(80, 10)).unwrap();
+        let mut rows = |e: &mut EditorState| -> Vec<String> {
+            t.draw(|f| render::render(f, f.area(), e, &theme)).unwrap();
+            let b = t.backend().buffer();
+            (0..10).map(|y| (0..80).map(|x| b[(x, y)].symbol()).collect()).collect()
+        };
+        let mut e = ed("first line\nsecond line");
+        let off = rows(&mut e);
+        assert!(off[1].starts_with("first line"), "{off:?}");
+        e.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 2, 0));
+        assert!(!e.menu_open(), "the status line is no menu bar");
+
+        e.set_options(EditorOptions { menu_bar: true, ..Default::default() }, true);
+        let on = rows(&mut e);
+        assert!(on[0].contains("File") && on[0].contains("Options"), "{on:?}");
+        assert_eq!(on[1], off[0], "the status line is below the bar");
+        assert!(on[2].starts_with("first line"), "{on:?}");
+        assert_eq!(on[9], off[9], "the F-key bar stays at the bottom");
+
+        // The text is hit-tested where it is now drawn.
+        e.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 3, 3));
+        assert_eq!((e.cur_line(), e.cur_col()), (1, 3));
+
+        // " File " is followed by " Edit ", whose menu has Undo.
+        e.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 9, 0));
+        assert!(e.menu_open());
+        let open = rows(&mut e);
+        assert!(open.iter().any(|r| r.contains("Undo")), "{open:?}");
+        assert_eq!(open[0], on[0], "the bar stays put under the open menu");
+
+        // Clicking elsewhere closes the menu and leaves the bar.
+        e.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 70, 8));
+        assert!(!e.menu_open());
+        assert_eq!(rows(&mut e)[0], on[0]);
     }
 
     #[test]

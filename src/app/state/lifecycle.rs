@@ -612,14 +612,23 @@ impl AppState {
         (count > 0).then_some((done, total, count))
     }
 
+    /// Whether the menu bar is on screen: always, or with that setting off only
+    /// while a menu is open.
+    pub(crate) fn menu_bar_shown(&self) -> bool {
+        self.config.menu_bar || self.menu.is_some()
+    }
+
     /// The menu-bar rect for the mini background-progress bar (left of the
     /// system-status widget), or `None` when nothing runs in the background.
+    /// With the menu bar hidden it takes the right end of that row by itself, so
+    /// background work never runs unseen.
     /// Shared by the renderer and mouse hit-testing so they stay in sync.
     pub(crate) fn menu_progress_rect(&self, menubar_row: Rect) -> Option<Rect> {
         self.background_summary()?;
         let mini_w = 24u16.min(menubar_row.width);
-        let status_shown =
-            self.config.system_status && menubar_row.width >= crate::ui::menubar::STATUS_MIN_WIDTH;
+        let status_shown = self.menu_bar_shown()
+            && self.config.system_status
+            && menubar_row.width >= crate::ui::menubar::STATUS_MIN_WIDTH;
         let right_edge = if status_shown {
             menubar_row.x + menubar_row.width.saturating_sub(crate::ui::menubar::STATUS_WIDTH)
         } else {

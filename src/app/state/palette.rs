@@ -127,6 +127,7 @@ impl AppState {
             toggle("Truecolor (gradients)", BoolSetting::Truecolor, self.truecolor),
             toggle("Animations", BoolSetting::Animation, self.config.animation),
             toggle("System status widget", BoolSetting::SystemStatus, self.config.system_status),
+            toggle("Always show the menu bar", BoolSetting::MenuBar, self.config.menu_bar),
             toggle("Command prompt", BoolSetting::CommandPrompt, self.config.command_prompt),
             toggle("Reshape RTL text", BoolSetting::ReshapeRtl, self.config.reshape_rtl),
             toggle("Auto-refresh panels", BoolSetting::AutoRefresh, self.config.auto_refresh),
@@ -371,6 +372,7 @@ impl AppState {
             }
             BoolSetting::Animation => self.config.animation = !self.config.animation,
             BoolSetting::SystemStatus => self.config.system_status = !self.config.system_status,
+            BoolSetting::MenuBar => self.config.menu_bar = !self.config.menu_bar,
             BoolSetting::CommandPrompt => self.set_command_prompt(!self.config.command_prompt),
             BoolSetting::ReshapeRtl => {
                 self.config.reshape_rtl = !self.config.reshape_rtl;

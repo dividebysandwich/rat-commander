@@ -76,7 +76,7 @@ const SETTINGS_PAGES: &[SettingsPage] = &[
     SettingsPage {
         tab: SettingsTab::Appearance,
         title: "Appearance",
-        groups: &[("Display", 4, 1), ("Screensaver", 2, 1)],
+        groups: &[("Display", 5, 1), ("Screensaver", 2, 1)],
     },
     SettingsPage {
         tab: SettingsTab::Panels,
@@ -142,6 +142,11 @@ const SETTINGS_HELP: &[(&str, &str)] = &[
          a Nerd Font as the terminal's font, or the icons show as boxes.",
     ),
     ("System status widget", "Show CPU and memory use at the right end of the menu bar."),
+    (
+        "Always show the menu bar",
+        "Keep the menu bar on the top row. Off gives that row to the panels, and the bar \
+         appears only while a menu is open (F9).",
+    ),
     (
         "Screensaver",
         "How long without a key press or mouse movement before the screensaver starts. Off \
@@ -311,9 +316,11 @@ fn fit_lines(text: &str, width: usize, rows: usize) -> Vec<String> {
 }
 
 /// The editor-options form's groups, in the order [`FormDialog::editor_options`]
-/// builds its fields. The counts must sum to the number of fields.
+/// builds its fields. The counts must sum to the number of fields, and the form
+/// has to fit a classic 80x24 terminal like the Settings dialog — which it fills,
+/// hence the two columns.
 const EDITOR_OPTION_GROUPS: &[Group] =
-    &[("Wrap mode", 1, 1), ("Tabulation", 3, 1), ("Other options", 10, 1)];
+    &[("Wrap mode", 1, 1), ("Tabulation", 3, 2), ("Other options", 11, 1)];
 
 /// Rows a group of `count` fields occupies when spread over `cols` columns; the
 /// last column may be short. Never zero, so an empty group still has an
@@ -681,6 +688,7 @@ impl FormDialog {
             Field::check("Animations", cfg.animation),
             Field::check("Nerd Font symbols", cfg.nerd_font),
             Field::check("System status widget", cfg.system_status),
+            Field::check("Always show the menu bar", cfg.menu_bar),
             // --- Screensaver ---
             Field::choice(
                 "Screensaver",
@@ -818,6 +826,7 @@ impl FormDialog {
             Field::check("Persistent selection", opts.persistent_selection),
             Field::check("Group undo", opts.group_undo),
             Field::text("Word wrap line length", opts.word_wrap_line_length.to_string()),
+            Field::check("Always show the menu bar", opts.menu_bar),
         ]);
         FormDialog::from_form("Editor options", form, FormPurpose::EditorOptions)
     }
@@ -1156,6 +1165,7 @@ impl FormDialog {
             animation: on("Animations"),
             nerd_font: on("Nerd Font symbols"),
             system_status: on("System status widget"),
+            menu_bar: on("Always show the menu bar"),
             screensaver_minutes: saver_minutes_from_label(text("Screensaver")),
             screensaver: SaverKind::from_label(text("Screensaver style")),
             brief_columns: text("Brief view columns").parse().unwrap_or(2).clamp(1, 6),
@@ -1514,6 +1524,7 @@ impl FormDialog {
                     persistent_selection: fields[11].as_bool(),
                     group_undo: fields[12].as_bool(),
                     word_wrap_line_length: num(13, 72, 20, 1000),
+                    menu_bar: fields[14].as_bool(),
                     // Not in the dialog: kept by the app from the settings in use.
                     ..EditorOptions::default()
                 }))

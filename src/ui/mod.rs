@@ -141,37 +141,19 @@ fn draw_body(f: &mut Frame, state: &mut AppState) {
 
     // The command line can be switched off (Ctrl-F5 / Settings → "Command
     // prompt"), in which case its row collapses to nothing and the panels take
-    // it over. The four rows are kept so the `rows[N]` indices don't shift.
+    // it over. The menu bar's row does the same when the bar isn't always shown.
+    // The four rows are kept so the `rows[N]` indices don't shift.
     let cmd_h = u16::from(state.config.command_prompt);
+    let bar_h = u16::from(state.config.menu_bar);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(1),     // menu bar
+            Constraint::Length(bar_h), // menu bar (0 when hidden)
             Constraint::Min(1),        // panels
             Constraint::Length(cmd_h), // command line (0 when hidden)
             Constraint::Length(1),     // function keys
         ])
         .split(area);
-
-    // Accelerator letters show while the menu is open, or when Alt arms them
-    // (only in classic menu mode — quick search uses Alt for its own input).
-    menubar::render(f, rows[0], &theme, state.menu.is_some() || state.alt_hint);
-
-    // System-status widget on the right of the menu bar (wide screens only).
-    if state.config.system_status && area.width >= menubar::STATUS_MIN_WIDTH {
-        let sw = menubar::STATUS_WIDTH;
-        let status_area =
-            Rect { x: rows[0].x + rows[0].width - sw, y: rows[0].y, width: sw, height: 1 };
-        menubar::render_status(f, status_area, &state.sampler, &theme);
-    }
-
-    // Mini progress bar for backgrounded transfers, to the left of the status
-    // widget (or right-anchored when it's hidden).
-    if let Some((done, total, count)) = state.background_summary()
-        && let Some(rect) = state.menu_progress_rect(rows[0])
-    {
-        menubar::render_mini_progress(f, rect, done, total, count, &theme);
-    }
 
     // Half-height mode confines the panels to the top half of the body; the
     // bottom half is left unpainted, exposing the backdrop (Norton-Commander
@@ -362,6 +344,9 @@ fn draw_body(f: &mut Frame, state: &mut AppState) {
 
     fkeys::render(f, rows[3], &fkeys::panel_labels(), &theme);
 
+    // After the panels: a bar that isn't always shown appears over their top row.
+    render_menu_bar(f, Rect { height: 1, ..area }, state, &theme);
+
     // Pulldown menu overlays the panels (but sits below modal dialogs).
     if let Some(m) = &mut state.menu {
         m.render(f, area, &theme);
@@ -386,6 +371,31 @@ fn draw_body(f: &mut Frame, state: &mut AppState) {
         } else if let Some(caret) = caret {
             f.set_cursor_position(caret);
         }
+    }
+}
+
+/// Draw the menu bar into the top row `bar`, if it is showing, and the widgets
+/// that share the row with it.
+fn render_menu_bar(f: &mut Frame, bar: Rect, state: &AppState, theme: &crate::ui::theme::Theme) {
+    if state.menu_bar_shown() {
+        // Accelerator letters show while the menu is open, or when Alt arms them
+        // (only in classic menu mode — quick search uses Alt for its own input).
+        menubar::render(f, bar, theme, state.menu.is_some() || state.alt_hint);
+
+        // System-status widget on the right of the menu bar (wide screens only).
+        if state.config.system_status && bar.width >= menubar::STATUS_MIN_WIDTH {
+            let sw = menubar::STATUS_WIDTH;
+            let status_area = Rect { x: bar.x + bar.width - sw, width: sw, ..bar };
+            menubar::render_status(f, status_area, &state.sampler, theme);
+        }
+    }
+
+    // Mini progress bar for backgrounded transfers, to the left of the status
+    // widget (or right-anchored when it's hidden).
+    if let Some((done, total, count)) = state.background_summary()
+        && let Some(rect) = state.menu_progress_rect(bar)
+    {
+        menubar::render_mini_progress(f, rect, done, total, count, theme);
     }
 }
 
@@ -1048,6 +1058,48 @@ mod feature_tests {
         assert_eq!(panel_height(t.backend().buffer()), tall + 1);
         // The F-key bar still owns the bottom row.
         assert!(row_text(t.backend().buffer(), h - 1).contains("Help"));
+    }
+
+    /// Without "Always show the menu bar" the panels take the top row, and the
+    /// bar comes up over it only while a menu is open.
+    #[tokio::test]
+    async fn hiding_the_menu_bar_gives_its_row_to_the_panels() {
+        let (tx, _rx) = async_bridge::channel();
+        let mut st = AppState::new(tx);
+        st.init().await;
+        st.config.menu_bar = true;
+        st.config.system_status = true;
+        let t = drawn(&mut st).await;
+        assert!(row_text(t.backend().buffer(), 0).contains("Command"));
+        let tall = panel_height(t.backend().buffer());
+
+        st.config.menu_bar = false;
+        let t = drawn(&mut st).await;
+        let top = row_text(t.backend().buffer(), 0);
+        assert!(top.starts_with('┌') && !top.contains("Command"), "{top}");
+        assert!(!top.contains("CPU"), "the status widget goes with the bar: {top}");
+        assert_eq!(panel_height(t.backend().buffer()), tall + 1);
+
+        // A click on the row is the panels', where a title would have been.
+        let click = ratatui::crossterm::event::MouseEvent {
+            kind: ratatui::crossterm::event::MouseEventKind::Down(
+                ratatui::crossterm::event::MouseButton::Left,
+            ),
+            column: 8,
+            row: 0,
+            modifiers: ratatui::crossterm::event::KeyModifiers::NONE,
+        };
+        st.handle_mouse(click).await;
+        assert!(st.menu.is_none(), "there is no bar to click on");
+
+        // F9 still opens the menu, and brings the bar with it.
+        let f9 = ratatui::crossterm::event::KeyEvent::new(
+            KeyCode::F(9),
+            ratatui::crossterm::event::KeyModifiers::NONE,
+        );
+        st.handle_key(f9).await;
+        let top = row_text(drawn(&mut st).await.backend().buffer(), 0);
+        assert!(top.contains("Command") && top.contains("CPU"), "{top}");
     }
 
     #[tokio::test]
