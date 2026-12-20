@@ -457,6 +457,9 @@ Grab a release from the **Releases** page:
   ```sh
   sudo dpkg -i rat-commander_<ver>_arm64.deb
   ```
+  `rc-<ver>-x86_64-unknown-linux-musl.tar.gz` is a static binary that needs no
+  libraries from the system, for Alpine, older distributions and containers. It
+  has everything but audio playback.
 - **Windows** — `rc-<ver>-x86_64-pc-windows-msvc.zip`, or the `.msi` installer
   (adds `rc` to your PATH). The `.zip` is portable: it ships a `portable` marker
   file, so settings stay in a `config\` folder next to `rc.exe` (see
@@ -536,6 +539,14 @@ cargo deb --no-build --target x86_64-unknown-linux-gnu
 cargo install cross
 cross build --release --no-default-features --features audio --target aarch64-unknown-linux-gnu
 cargo deb --no-build --no-strip --target aarch64-unknown-linux-gnu
+
+# Static x86_64 binary (musl) – needs Zig as the C/C++ compiler
+# (no audio: a static binary can't load the ALSA library)
+rustup target add x86_64-unknown-linux-musl
+cargo install cargo-zigbuild
+pip install ziglang          # or any other Zig install
+RUSTFLAGS="-C target-feature=+crt-static" cargo zigbuild --release \
+    --no-default-features --features rar,sqlite --target x86_64-unknown-linux-musl
 
 # Windows MSI – on Windows with the WiX toolset
 dotnet tool install --global wix --version 4.0.5

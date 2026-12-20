@@ -20,7 +20,7 @@ jobs:
       matrix:
         include:
           # ---- Linux (archive + .deb) ----
-          # `features` applies to the cross builds only. The Raspberry Pi
+          # `features` applies to the cross and zig builds only. The Raspberry Pi
           # 32-bit build leaves audio playback out: Debian 13 (and Raspberry Pi
           # OS based on it) moved armhf's ALSA to a 64-bit time_t
           # (`libasound2t64`), which a 32-bit-time_t Rust binary would pass
@@ -30,6 +30,12 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, kind: linux, deb: true, cross: false }
           - { os: ubuntu-latest, target: aarch64-unknown-linux-gnu, kind: linux, deb: true, cross: true, features: "--no-default-features --features audio" }   # Raspberry Pi 64-bit
           - { os: ubuntu-latest, target: armv7-unknown-linux-gnueabihf, kind: linux, deb: true, cross: true, features: "--no-default-features", deb_variant: "--variant=noaudio" } # Raspberry Pi 32-bit
+          # ---- Linux, static (archive only) ----
+          # Needs nothing from the system it runs on, so it also works on old
+          # distributions, Alpine and empty containers. Audio playback is left
+          # out: it opens the ALSA library at run time, which a static musl
+          # binary cannot do.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, kind: linux, deb: false, cross: false, zig: true, features: "--no-default-features --features rar,sqlite" }
           # ---- Windows (archive + .msi) ----
           - { os: windows-latest, target: x86_64-pc-windows-msvc, kind: windows, deb: false, cross: false }
           # ---- macOS (archive + .pkg) ----
@@ -60,6 +66,21 @@ jobs:
         with:
           tool: cross
 
+      # Zig is the C and C++ compiler for the static build: Ubuntu's musl-tools
+      # has no C++ one, which the `unrar` library needs.
+      - name: Install cargo-zigbuild
+        if: matrix.zig
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      - name: Install Zig
+        if: matrix.zig
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig"
+          "$RUNNER_TEMP/zig/bin/pip" install ziglang==0.17.1
+          echo "$RUNNER_TEMP/zig/bin" >> "$GITHUB_PATH"
+
       - name: Install cargo-deb
         if: matrix.deb
         uses: taiki-e/install-action@v2
@@ -77,8 +98,22 @@ jobs:
         if: matrix.cross
         run: cross build --locked --release ${{ matrix.features }} --target ${{ matrix.target }}
 
+      - name: Build (static)
+        if: matrix.zig
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo zigbuild --locked --release ${{ matrix.features }} --target ${{ matrix.target }}
+          # A dynamic loader or a needed library means it isn't static after all.
+          bin="target/${{ matrix.target }}/release/rc"
+          if readelf -ld "$bin" | grep -E 'INTERP|NEEDED'; then
+            echo "::error::$bin is not statically linked"
+            exit 1
+          fi
+          "$bin" --version
+
       - name: Build (cargo)
-        if: ${{ !matrix.cross }}
+        if: ${{ !matrix.cross && !matrix.zig }}
         run: cargo build --locked --release --target ${{ matrix.target }}
 
       # ---- Archives ----
